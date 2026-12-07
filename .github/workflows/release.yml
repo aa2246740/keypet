@@ -1,0 +1,191 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 1.0.0, without leading v)"
+        required: true
+        type: string
+      draft:
+        description: "Create as draft release"
+        required: false
+        default: true
+        type: boolean
+      prerelease:
+        description: "Mark as prerelease"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve and validate version
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            VER="${INPUT_VERSION#v}"
+            TAG="v${VER}"
+            DRAFT="${INPUT_DRAFT:-true}"
+            PRE="${INPUT_PRERELEASE:-false}"
+          else
+            TAG="$REF_NAME"
+            VER="${TAG#v}"
+            DRAFT="false"
+            if [[ "$VER" == *"-"* ]]; then PRE="true"; else PRE="false"; fi
+          fi
+          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid version '${VER}' (expected semver like 1.0.0)"
+            exit 1
+          fi
+          BUILD_NUM="$(git rev-list --count HEAD)"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
+          echo "draft=${DRAFT}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRE}" >> "$GITHUB_OUTPUT"
+          echo "Preparing release ${TAG} (build ${BUILD_NUM}, draft=${DRAFT}, prerelease=${PRE})"
+
+      - name: Skip if release assets already uploaded locally
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          COUNT="$(gh release view "$TAG" --json assets --jq '.assets | length' 2>/dev/null || echo 0)"
+          if [ "${COUNT:-0}" -gt 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release ${TAG} already has ${COUNT} uploaded asset(s); skipping duplicate CI upload."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Detect Metal GPU on runner
+        if: steps.existing.outputs.skip != 'true'
+        id: metal
+        run: |
+          HAS_METAL=$(swift -e 'import Metal; print(MTLCreateSystemDefaultDevice() != nil ? "true" : "false")' 2>/dev/null || echo "false")
+          echo "has_metal=${HAS_METAL}" >> "$GITHUB_OUTPUT"
+          echo "Metal GPU available: ${HAS_METAL}"
+
+      - name: Import optional Apple signing certificate & notary profile
+        if: steps.existing.outputs.skip != 'true'
+        id: signing
+        env:
+          CERT_B64: ${{ secrets.MACOS_SIGNING_CERT_P12_BASE64 }}
+          CERT_PASS: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$CERT_B64" ] || [ -z "$CERT_PASS" ]; then
+            echo "sign_mode=adhoc" >> "$GITHUB_OUTPUT"
+            echo "has_notary=false" >> "$GITHUB_OUTPUT"
+            echo "No Developer ID secret configured; falling back to ad-hoc signing (-)."
+            exit 0
+          fi
+          KC_PATH="$RUNNER_TEMP/keypet-signing.keychain-db"
+          KC_PASS="$(uuidgen)"
+          CERT_PATH="$RUNNER_TEMP/keypet-cert.p12"
+          echo "$CERT_B64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KC_PASS" "$KC_PATH"
+          security set-keychain-settings -lut 21600 "$KC_PATH"
+          security unlock-keychain -p "$KC_PASS" "$KC_PATH"
+          security import "$CERT_PATH" -P "$CERT_PASS" -A -t cert -f pkcs12 -k "$KC_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC_PATH"
+          security list-keychain -d user -s "$KC_PATH" login.keychain-db
+          rm -f "$CERT_PATH"
+          SIGN_ID="$(security find-identity -v -p codesigning "$KC_PATH" | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1)"
+          if [ -z "$SIGN_ID" ]; then
+            echo "::error::Imported .p12 does not contain a valid Developer ID Application identity."
+            exit 1
+          fi
+          echo "::add-mask::${SIGN_ID}"
+          echo "SIGN_IDENTITY=${SIGN_ID}" >> "$GITHUB_ENV"
+          echo "KC_PATH=${KC_PATH}" >> "$GITHUB_ENV"
+          echo "sign_mode=developer-id" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            xcrun notarytool store-credentials "keypet-notary" \
+              --apple-id "$APPLE_ID" \
+              --password "$APPLE_APP_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --keychain "$KC_PATH"
+            echo "KEYPET_NOTARY_PROFILE=keypet-notary" >> "$GITHUB_ENV"
+            echo "has_notary=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_notary=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify, build, and package DMG / ZIP / SHA256SUMS
+        if: steps.existing.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          KEYPET_BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          KEYPET_SIGN_IDENTITY: ${{ env.SIGN_IDENTITY || '-' }}
+          HAS_METAL: ${{ steps.metal.outputs.has_metal }}
+        run: |
+          chmod +x scripts/package-release.sh build.sh
+          if [ "$HAS_METAL" = "true" ]; then
+            bash scripts/package-release.sh "$VERSION"
+          else
+            echo "::notice::Runner lacks virtual Metal GPU; running build + static bundle hygiene check only."
+            bash scripts/package-release.sh "$VERSION" --skip-tests
+          fi
+
+      - name: Clean up temporary signing keychain
+        if: always() && env.KC_PATH != ''
+        run: |
+          security delete-keychain "$KC_PATH" 2>/dev/null || true
+
+      - name: Upload workflow artifacts
+        if: steps.existing.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: keypet-${{ steps.meta.outputs.tag }}-macos-arm64
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/SHA256SUMS.txt
+            dist/RELEASE_NOTES-*.md
+          retention-days: 30
+
+      - name: Create GitHub Release
+        if: steps.existing.outputs.skip != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: KeyPet ${{ steps.meta.outputs.tag }}
+          body_path: dist/RELEASE_NOTES-${{ steps.meta.outputs.tag }}.md
+          draft: ${{ steps.meta.outputs.draft == 'true' }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/KeyPet-${{ steps.meta.outputs.tag }}-macos-arm64.dmg
+            dist/KeyPet-${{ steps.meta.outputs.tag }}-macos-arm64.zip
+            dist/SHA256SUMS.txt

@@ -53,6 +53,7 @@ def check_hygiene():
         "bake-prop.mjs",
         "build-starter-props.py",
         "inspect-model.mjs",
+        "package-release.sh",
         "sdf_rig_lib.py",
     ]
     assert script_files == expected_scripts, f"Unexpected scripts files: {script_files}"

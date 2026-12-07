@@ -7,10 +7,11 @@ CONTENTS="$APP_DIR/Contents"
 BIN_DIR="$CONTENTS/MacOS"
 RES_DIR="$CONTENTS/Resources"
 
-VERSION="1.0.0"
+VERSION="${KEYPET_VERSION:-1.0.0}"
+BUILD_NUMBER="${KEYPET_BUILD_NUMBER:-1}"
 BUNDLE_ID="com.aa2246740.keypet"
 SIGN_ID="${KEYPET_SIGN_IDENTITY:--}"
-ARCH="$(uname -m)"
+ARCH="${KEYPET_ARCH:-$(uname -m)}"
 
 rm -rf "$APP_DIR"
 mkdir -p "$BIN_DIR" "$RES_DIR/characters" "$RES_DIR/props"
@@ -62,7 +63,7 @@ cat > "$CONTENTS/Info.plist" <<EOF
   <key>CFBundleShortVersionString</key>
   <string>${VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>${BUILD_NUMBER}</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>LSUIElement</key>

@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-verify:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check toolchain and Metal availability
+        id: envcheck
+        run: |
+          uname -m
+          sw_vers
+          swiftc --version
+          HAS_METAL=$(swift -e 'import Metal; print(MTLCreateSystemDefaultDevice() != nil ? "true" : "false")' 2>/dev/null || echo "false")
+          echo "has_metal=${HAS_METAL}" >> "$GITHUB_OUTPUT"
+          echo "Metal GPU available on runner: ${HAS_METAL}"
+
+      - name: Build KeyPet.app
+        run: bash build.sh
+
+      - name: Run full 15 offline judges (when Metal GPU is present)
+        if: steps.envcheck.outputs.has_metal == 'true'
+        run: python3 tests/run_judge.py
+
+      - name: Run static bundle hygiene check (when runner lacks virtual Metal GPU)
+        if: steps.envcheck.outputs.has_metal != 'true'
+        run: |
+          echo "::notice::GitHub virtualized macOS runner does not expose a Metal GPU; running static bundle & audit.json hygiene checks only. Run python3 tests/run_judge.py on Apple Silicon hardware before tagging."
+          python3 - <<'PY'
+          import importlib.util, pathlib
+          spec = importlib.util.spec_from_file_location("kp_judge", pathlib.Path("tests/run_judge.py").resolve())
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          mod.check_hygiene()
+          print("STATIC_HYGIENE_OK")
+          PY
