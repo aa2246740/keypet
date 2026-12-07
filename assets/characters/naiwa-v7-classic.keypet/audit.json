@@ -1,0 +1,72 @@
+{
+  "sourceGlb": "naiwa-v7-classic.glb",
+  "outputNwskel": "model.nwskel",
+  "format": "NWH8-v2",
+  "passed": true,
+  "violations": [],
+  "stats": {
+    "vertexCount": 25415,
+    "triCount": 48698,
+    "indexBits": 16,
+    "materialCount": 1,
+    "materials": [
+      {
+        "name": "NaiwaSoftVinylPBR",
+        "roughness": 0.72,
+        "flags": 133
+      }
+    ],
+    "jointCount": 23,
+    "skeletonHashHex": "0x15b9ee933a40d94d",
+    "morphTargetCount": 5,
+    "morphNames": [
+      "MouthLaughWide",
+      "EyeCrescentLaugh",
+      "EyeBlink",
+      "EyeSideGlance",
+      "MouthShockO"
+    ],
+    "morphAffectedCount": 6002,
+    "clipCount": 9,
+    "clipNames": [
+      "Meme_BellyLaugh",
+      "Meme_HeadClutchLaugh",
+      "Meme_SideEyeThinker",
+      "Meme_HipSwayDance",
+      "Idle",
+      "Walk",
+      "Run",
+      "Jump",
+      "Hit"
+    ],
+    "totalAnimBytes": 98232,
+    "texWidth": 512,
+    "texHeight": 512,
+    "texMipLevels": 10,
+    "texTotalBytes": 1398100,
+    "hasVertexColor": false,
+    "hasLegacyUvEyes": true,
+    "boundsMin": [
+      -0.575,
+      0,
+      -0.2947
+    ],
+    "boundsMax": [
+      0.575,
+      1.352,
+      0.3781
+    ],
+    "fileBytes": 3373096,
+    "estimatedGpuResidentBytes": 3270328
+  },
+  "budgets": {
+    "maxTris": 60000,
+    "maxVerts": 36000,
+    "maxJoints": 64,
+    "maxMorphs": 8,
+    "maxMorphVerts": 12000,
+    "maxTex": 1024,
+    "maxAnimBytes": 2097152,
+    "maxPackBytes": 8388608
+  }
+}

@@ -1,0 +1,211 @@
+{
+  "id": "deepseek-whalechan",
+  "displayName": "DeepSeek 鲸鱼娘",
+  "version": "1.2.0",
+  "author": "DeepSeek Whale-chan Community (Neko3000/deepseek-whalechan) / ZipZipPipe / 上善无形 / AI 2.5D 衍生图包",
+  "license": "CC-BY-NC-SA-4.0",
+  "driver": "desk_typer",
+  "modelFile": "model.nwskel",
+  "modelSha256": "35a0936028b09eca269a100f190a56c582c8f543f52edd83ac1453d5f7823316",
+  "skeletonHash": "0x562bdea46e9ee901",
+  "roleBones": {
+    "hips": "Hips",
+    "spine": "Spine",
+    "chest": "Chest",
+    "head": "Head",
+    "earL": "HairWing_L",
+    "earR": "HairWing_R",
+    "upperArmL": "UpperArm_L",
+    "lowerArmL": "LowerArm_L",
+    "handL": "Hand_L",
+    "upperArmR": "UpperArm_R",
+    "lowerArmR": "LowerArm_R",
+    "handR": "Hand_R"
+  },
+  "eyeConfig": {
+    "mode": "none",
+    "maxYawDeg": 14,
+    "maxPitchDeg": 10,
+    "blinkMorph": "EyeBlink",
+    "laughEyeMorph": "EyeCrescentLaugh",
+    "sideGlanceMorph": "EyeSideGlance",
+    "fierceEyeMorph": "EyeFierce",
+    "mouthLaughMorph": "MouthLaughWide",
+    "mouthShockMorph": "MouthShockO"
+  },
+  "actionSlots": {
+    "idle": "Idle",
+    "walk": "Walk",
+    "run": "Run",
+    "jump": "Jump",
+    "hit": "Hit",
+    "celebrate": "ACT_Cheer",
+    "typing_pause": "ACT_Pout",
+    "poke": [
+      "ACT_StarLaugh",
+      "ACT_BlushSmile"
+    ],
+    "idle_egg": [
+      "ACT_Pout",
+      "ACT_BlushSmile",
+      "ACT_StarLaugh",
+      "ACT_Cheer",
+      "Jump"
+    ],
+    "signature": [
+      "ACT_StarLaugh",
+      "ACT_BlushSmile",
+      "ACT_Pout",
+      "ACT_Cheer"
+    ]
+  },
+  "posture": {
+    "scale": 1,
+    "standHipY": 0.28,
+    "sitHipY": 0.32,
+    "sitThighFlexDeg": 0,
+    "sitThighSpreadDeg": 0,
+    "sitKneeFlexDeg": 0,
+    "sitAnkleDeg": 0,
+    "privacyThighSpreadDeg": 0,
+    "privacyKneeFlexDeg": 0,
+    "privacyAnkleDeg": 0,
+    "neutralLeanDeg": 0,
+    "minLeanDeg": 0,
+    "maxLeanDeg": 0,
+    "hipLeanShare": 0,
+    "headLeanComp": 0,
+    "elbowPoleOutX": 0.88,
+    "elbowPoleBackZ": 0.05,
+    "elbowPoleY": -0.8,
+    "elbowPoleNearLiftY": 0.16,
+    "alignHandToDesk": true,
+    "handTipOffsetY": 0.044,
+    "handTipOffsetZ": -0.032,
+    "cameraFovDeg": 18,
+    "cameraSeatedPos": [
+      -0.05,
+      1.22,
+      4.22
+    ],
+    "cameraSeatedTarget": [
+      -0.05,
+      0.58,
+      0.12
+    ],
+    "cameraFreePos": [
+      0,
+      0.58,
+      4.55
+    ],
+    "cameraFreeTarget": [
+      0,
+      0.52,
+      0
+    ],
+    "b1JumpYScale": 0.35,
+    "foldCheerArms": false,
+    "flatPaperShading": true
+  },
+  "desk": {
+    "enabled": true,
+    "unit": 0.035,
+    "nearZ": 0.155,
+    "topNearY": 0.308,
+    "tiltDeg": 15,
+    "mouseHomeX": -0.382,
+    "mouseHomeDz": 0.056,
+    "mouseScale": 0.38,
+    "padMarginX": 0.025,
+    "padMarginNear": 0.011,
+    "padMarginFar": 0.048
+  },
+  "springs": {
+    "earStiffness": 92,
+    "earDamping": 7.2,
+    "tailStiffness": 85,
+    "tailDamping": 7.5,
+    "bellyStiffness": 185,
+    "bellyDamping": 11
+  },
+  "palettes": [
+    {
+      "id": "default",
+      "label": "柔靛蓝女仆原色",
+      "tintMode": 0,
+      "shadowTint": [
+        0.91,
+        0.776,
+        0.729
+      ],
+      "outlineColor": [
+        0.271,
+        0.302,
+        0.431
+      ],
+      "skinLidColor": [
+        0.996,
+        0.937,
+        0.906
+      ]
+    }
+  ],
+  "sockets": {
+    "head_top": {
+      "bone": "Head",
+      "pos": [
+        0.0032,
+        0.3345,
+        0.008
+      ],
+      "rotDeg": [
+        0,
+        0,
+        0.48
+      ],
+      "scale": 1.32
+    },
+    "face_eyes": {
+      "bone": "Head",
+      "pos": [
+        -0.0052,
+        0.1251,
+        0.088
+      ],
+      "rotDeg": [
+        0,
+        0,
+        0.52
+      ],
+      "scale": 0.96
+    },
+    "neck": {
+      "bone": "Spine",
+      "pos": [
+        -0.0076,
+        0.0705,
+        0.068
+      ],
+      "rotDeg": [
+        0,
+        0,
+        0.13
+      ],
+      "scale": 0.72
+    },
+    "desk_left": {
+      "bone": "$desk",
+      "pos": [
+        -0.396,
+        0,
+        0.189
+      ],
+      "rotDeg": [
+        0,
+        -25,
+        0
+      ],
+      "scale": 0.54
+    }
+  }
+}

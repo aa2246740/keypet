@@ -1,0 +1,73 @@
+{
+  "sourceGlb": "claude-chibi.glb",
+  "outputNwskel": "model.nwskel",
+  "format": "NWH8-v2",
+  "passed": true,
+  "violations": [],
+  "stats": {
+    "vertexCount": 11058,
+    "triCount": 16434,
+    "indexBits": 16,
+    "materialCount": 1,
+    "materials": [
+      {
+        "name": "KeyPetReliefMatte",
+        "roughness": 0.96,
+        "flags": 3
+      }
+    ],
+    "jointCount": 15,
+    "skeletonHashHex": "0x562bdea46e9ee901",
+    "morphTargetCount": 6,
+    "morphNames": [
+      "MouthLaughWide",
+      "EyeCrescentLaugh",
+      "EyeBlink",
+      "EyeSideGlance",
+      "MouthShockO",
+      "EyeFierce"
+    ],
+    "morphAffectedCount": 822,
+    "clipCount": 9,
+    "clipNames": [
+      "Idle",
+      "Walk",
+      "Run",
+      "Jump",
+      "Hit",
+      "ACT_BlushSmile",
+      "ACT_StarLaugh",
+      "ACT_Pout",
+      "ACT_Cheer"
+    ],
+    "totalAnimBytes": 29628,
+    "texWidth": 1024,
+    "texHeight": 1024,
+    "texMipLevels": 11,
+    "texTotalBytes": 5592404,
+    "hasVertexColor": true,
+    "hasLegacyUvEyes": false,
+    "boundsMin": [
+      -0.385,
+      0.045,
+      -0.056
+    ],
+    "boundsMax": [
+      0.385,
+      0.9839,
+      0.398
+    ],
+    "fileBytes": 6314028,
+    "estimatedGpuResidentBytes": 6280976
+  },
+  "budgets": {
+    "maxTris": 40000,
+    "maxVerts": 30000,
+    "maxJoints": 64,
+    "maxMorphs": 8,
+    "maxMorphVerts": 4000,
+    "maxTex": 1024,
+    "maxAnimBytes": 2097152,
+    "maxPackBytes": 8388608
+  }
+}

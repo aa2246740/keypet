@@ -1,0 +1,8 @@
+{
+  "props": [
+    { "id": "retro-headphones", "displayName": "复古珊瑚耳机", "slot": "head_top",   "file": "retro-headphones.nwprop" },
+    { "id": "round-glasses",    "displayName": "黄铜圆框眼镜", "slot": "face_eyes",  "file": "round-glasses.nwprop" },
+    { "id": "coral-bowtie",     "displayName": "珊瑚蝴蝶结",   "slot": "neck",       "file": "coral-bowtie.nwprop" },
+    { "id": "coffee-mug",       "displayName": "手冲咖啡杯",   "slot": "desk_left",  "file": "coffee-mug.nwprop" }
+  ]
+}

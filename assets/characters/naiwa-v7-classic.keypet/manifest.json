@@ -1,0 +1,270 @@
+{
+  "id": "naiwa-v7-classic",
+  "displayName": "奶蛙 V7",
+  "version": "7.5.0",
+  "author": "KeyPet Contributors (非商用原创奶蛙角色包)",
+  "license": "CC-BY-NC-SA-4.0",
+  "driver": "desk_typer",
+  "modelFile": "model.nwskel",
+  "modelSha256": "b2375f2ac06b8ed71b4321c3147ecc3817b5e8566002dc7fcbdb405dabe9afba",
+  "skeletonHash": "0x15b9ee933a40d94d",
+  "roleBones": {
+    "hips": "Hips",
+    "spine": "Spine",
+    "chest": "Chest",
+    "neck": "Neck",
+    "head": "Head",
+    "upperArmL": "UpperArm_L",
+    "lowerArmL": "LowerArm_L",
+    "handL": "Hand_L",
+    "upperArmR": "UpperArm_R",
+    "lowerArmR": "LowerArm_R",
+    "handR": "Hand_R",
+    "thighL": "Thigh_L",
+    "kneeL": "Knee_L",
+    "ankleL": "Ankle_L",
+    "footL": "Foot_L",
+    "thighR": "Thigh_R",
+    "kneeR": "Knee_R",
+    "ankleR": "Ankle_R",
+    "footR": "Foot_R",
+    "bellyJiggle": "Belly_Jiggle",
+    "hipSquash": "Hip_Squash",
+    "headSquash": "Head_Squash"
+  },
+  "eyeConfig": {
+    "mode": "uv_legacy",
+    "maxYawDeg": 16.0,
+    "maxPitchDeg": 12.0,
+    "blinkMorph": "EyeBlink",
+    "laughEyeMorph": "EyeCrescentLaugh",
+    "sideGlanceMorph": "EyeSideGlance",
+    "mouthLaughMorph": "MouthLaughWide",
+    "mouthShockMorph": "MouthShockO"
+  },
+  "actionSlots": {
+    "idle": "Idle",
+    "walk": "Walk",
+    "run": "Run",
+    "jump": "Jump",
+    "hit": "Hit",
+    "celebrate": "Meme_HipSwayDance",
+    "typing_pause": "Meme_SideEyeThinker",
+    "poke": [
+      "Meme_BellyLaugh",
+      "Meme_HeadClutchLaugh"
+    ],
+    "idle_egg": [
+      "Meme_SideEyeThinker",
+      "Meme_BellyLaugh",
+      "Meme_HipSwayDance",
+      "Meme_HeadClutchLaugh",
+      "Jump"
+    ],
+    "signature": [
+      "Meme_BellyLaugh",
+      "Meme_HeadClutchLaugh",
+      "Meme_SideEyeThinker",
+      "Meme_HipSwayDance"
+    ]
+  },
+  "posture": {
+    "scale": 1.0,
+    "standHipY": 0.44,
+    "sitHipY": 0.24,
+    "sitThighFlexDeg": 68.0,
+    "sitThighSpreadDeg": 22.0,
+    "sitKneeFlexDeg": 12.0,
+    "sitAnkleDeg": 14.0,
+    "privacyThighSpreadDeg": 5.0,
+    "privacyKneeFlexDeg": 48.0,
+    "privacyAnkleDeg": 32.0,
+    "neutralLeanDeg": 14.0,
+    "minLeanDeg": 6.0,
+    "maxLeanDeg": 22.0,
+    "hipLeanShare": 0.5,
+    "headLeanComp": 0.55,
+    "elbowPoleOutX": 1.34,
+    "elbowPoleBackZ": 1.42,
+    "handTipOffsetY": 0.056,
+    "handTipOffsetZ": -0.004,
+    "cameraFovDeg": 26.0,
+    "cameraSeatedPos": [
+      -0.1,
+      1.56,
+      3.96
+    ],
+    "cameraSeatedTarget": [
+      -0.1,
+      0.61,
+      0.2
+    ],
+    "cameraFreePos": [
+      0.0,
+      1.06,
+      3.26
+    ],
+    "cameraFreeTarget": [
+      0.0,
+      0.7,
+      0.0
+    ],
+    "b1JumpYScale": 0.25,
+    "foldCheerArms": true
+  },
+  "desk": {
+    "enabled": true,
+    "unit": 0.056,
+    "nearZ": 0.518,
+    "topNearY": 0.34,
+    "tiltDeg": 15.0,
+    "mouseHomeX": -0.605,
+    "mouseHomeDz": 0.086,
+    "mouseScale": 0.415,
+    "padMarginX": 0.036,
+    "padMarginNear": 0.016,
+    "padMarginFar": 0.072
+  },
+  "springs": {
+    "earStiffness": 150.0,
+    "earDamping": 10.0,
+    "tailStiffness": 90.0,
+    "tailDamping": 8.0,
+    "bellyStiffness": 215.0,
+    "bellyDamping": 10.5
+  },
+  "palettes": [
+    {
+      "id": "default",
+      "label": "经典蛋黄",
+      "tintMode": 0,
+      "shadowTint": [
+        0.92,
+        0.72,
+        0.36
+      ],
+      "outlineColor": [
+        0.36,
+        0.24,
+        0.1
+      ],
+      "skinLidColor": [
+        0.96,
+        0.73,
+        0.22
+      ]
+    },
+    {
+      "id": "ice",
+      "label": "冰蓝牛奶",
+      "tintMode": 1,
+      "shadowTint": [
+        0.68,
+        0.78,
+        0.92
+      ],
+      "outlineColor": [
+        0.22,
+        0.32,
+        0.46
+      ],
+      "skinLidColor": [
+        0.88,
+        0.94,
+        0.99
+      ]
+    },
+    {
+      "id": "matcha",
+      "label": "抹茶嫩芽",
+      "tintMode": 2,
+      "shadowTint": [
+        0.66,
+        0.8,
+        0.44
+      ],
+      "outlineColor": [
+        0.2,
+        0.34,
+        0.16
+      ],
+      "skinLidColor": [
+        0.78,
+        0.94,
+        0.56
+      ]
+    }
+  ],
+  "sockets": {
+    "head_top": {
+      "bone": "Head",
+      "pos": [
+        0.0,
+        0.175,
+        0.01
+      ],
+      "rotDeg": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.15
+    },
+    "face_eyes": {
+      "bone": "Head",
+      "pos": [
+        0.0,
+        0.095,
+        0.165
+      ],
+      "rotDeg": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.18
+    },
+    "neck": {
+      "bone": "Neck",
+      "pos": [
+        0.0,
+        0.02,
+        0.16
+      ],
+      "rotDeg": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1.15
+    },
+    "desk_left": {
+      "bone": "$desk",
+      "pos": [
+        -0.625,
+        0.0,
+        0.295
+      ],
+      "rotDeg": [
+        0,
+        -25,
+        0
+      ],
+      "scale": 0.78
+    },
+    "desk_right": {
+      "bone": "$desk",
+      "pos": [
+        -0.61,
+        0.0,
+        0.26
+      ],
+      "rotDeg": [
+        0,
+        20,
+        0
+      ],
+      "scale": 1.0
+    }
+  }
+}
