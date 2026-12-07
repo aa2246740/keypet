@@ -470,6 +470,7 @@ struct KeyPetUniforms {
     float4 irisOuter;       // (r, g, b, materialCount)
     float4 gazeAndPalette;  // (gazeX, gazeY, tintMode, 0)
     float4 skinLidColor;
+    float4 deskClipPlane;   // 坐姿桌垫前下沿视线裁切面 (nx, ny, nz, d)
     KeyPetMaterialGPU mats[8];
 };
 
@@ -567,6 +568,7 @@ fragment float4 kp_hero_frag(
     texture2d<float> baseTex [[texture(0)]],
     sampler mipSamp [[sampler(0)]]
 ) {
+    if (dot(in.posW, u.deskClipPlane.xyz) + u.deskClipPlane.w < 0.0) discard_fragment();
     KeyPetMaterialGPU mat = u.mats[in.matIdx];
     float roughness = clamp(mat.params.x, 0.04, 1.0);
     uint mFlags = uint(mat.params.y + 0.5);
@@ -708,6 +710,7 @@ fragment float4 kp_hero_frag(
 
 struct OutlineOut {
     float4 position [[position]];
+    float3 posW;
     float alpha;
 };
 
@@ -726,8 +729,10 @@ vertex OutlineOut kp_hero_outline_vert(
     float3 sp, sn;
     evalKeyPetMorphAndSkin(vid, v, morphs, skinMats, u, sp, sn);
     float w = enabled ? u.outlineAndEye.x : 0.0;
+    float4 wp = u.modelMatrix * float4(sp + sn * w, 1.0);
     OutlineOut out;
-    out.position = frame.viewProj * (u.modelMatrix * float4(sp + sn * w, 1.0));
+    out.position = frame.viewProj * wp;
+    out.posW = wp.xyz;
     out.alpha = enabled ? 0.88 : 0.0;
     return out;
 }
@@ -737,6 +742,7 @@ fragment float4 kp_hero_outline_frag(
     constant KeyPetUniforms &u [[buffer(2)]]
 ) {
     if (in.alpha < 0.02) discard_fragment();
+    if (dot(in.posW, u.deskClipPlane.xyz) + u.deskClipPlane.w < 0.0) discard_fragment();
     return float4(u.outlineColor.xyz * in.alpha, in.alpha);
 }
 

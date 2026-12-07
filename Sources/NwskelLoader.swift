@@ -293,6 +293,7 @@ struct KeyPetUniforms {
     var irisOuter: SIMD4<Float>      // (r, g, b, materialCount)
     var gazeAndPalette: SIMD4<Float> // (gazeX, gazeY, tintMode, 0)
     var skinLidColor: SIMD4<Float>   // (r, g, b, 1)
+    var deskClipPlane: SIMD4<Float>  // 坐姿桌垫前下沿视线裁切面 (nx, ny, nz, d)，dot(posW, n)+d < 0 丢弃；关闭时为 (0,0,0,1)
     var mat0: KeyPetMaterialGPU
     var mat1: KeyPetMaterialGPU
     var mat2: KeyPetMaterialGPU

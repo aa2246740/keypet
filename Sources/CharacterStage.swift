@@ -1648,7 +1648,7 @@ final class CharacterStage {
         viewProj = vpMat
     }
 
-    func buildHeroUniforms() -> KeyPetUniforms {
+    func buildHeroUniforms(cameraPos: SIMD3<Float>? = nil) -> KeyPetUniforms {
         let pal = currentPalette
         func mw(_ i: Int) -> Float { i < currentMorphWeights.count ? currentMorphWeights[i] : 0 }
         func ps(_ i: Int) -> Float { i < asset.morphPosScales.count ? asset.morphPosScales[i] : 1 }
@@ -1662,6 +1662,25 @@ final class CharacterStage {
         }
         let le = asset.legacyEyeMetrics
         let useLegacy = (manifest.eyeConfig.mode == .uvLegacy && le.valid && !privacyMode && !oneShotActive)
+        // 坐姿桌垫前下沿视线裁切面：过相机光心与桌垫前缘水平中线（藏在实体桌垫厚度背后，避免裙摆/发尾/鞋尖漏出底边）
+        var clipPlane = SIMD4<Float>(0, 0, 0, 1)
+        if manifest.driver == .deskTyper && manifest.desk.enabled && trayBlend > 0.85 {
+            let cp = cameraPos ?? self.cameraPos
+            let tm = deskRig.trayWorldMatrix(trayBlend: trayBlend)
+            let dm = deskRig.metrics
+            let lipLocal = SIMD4<Float>(dm.padCenterX, dm.padCenterLocalY, dm.padCenterZ + dm.padD * 0.5, 1)
+            let lipW = (tm * lipLocal)
+            let dz = lipW.z - cp.z
+            // 仅在前向视角（含 ±45° 3/4 与 180° 隐私转身）启用；纯侧面/绕背诊断视角保持完整模型可见
+            if dz < -0.15 && abs(cp.x - lipW.x) < (-dz) * 1.15 {
+                let dy = lipW.y - cp.y
+                let invLen = 1.0 / max(1e-5, hypot(dy, dz))
+                let ny = -dz * invLen
+                let nz = dy * invLen
+                let d = -(ny * lipW.y + nz * lipW.z)
+                clipPlane = SIMD4<Float>(0, ny, nz, d)
+            }
+        }
         return KeyPetUniforms(
             modelMatrix: characterModelMatrix(),
             shadowTint: SIMD4<Float>(pal.shadowVec.x, pal.shadowVec.y, pal.shadowVec.z, 1),
@@ -1680,6 +1699,7 @@ final class CharacterStage {
             irisOuter: SIMD4<Float>(le.irisOuter.x, le.irisOuter.y, le.irisOuter.z, Float(asset.materials.count)),
             gazeAndPalette: SIMD4<Float>(gaze.x, gaze.y, Float(pal.tintMode), (manifest.posture.flatPaperShading == true) ? 1.0 : 0.0),
             skinLidColor: SIMD4<Float>(pal.lidVec.x, pal.lidVec.y, pal.lidVec.z, 1),
+            deskClipPlane: clipPlane,
             mat0: matGPU(0), mat1: matGPU(1), mat2: matGPU(2), mat3: matGPU(3),
             mat4: matGPU(4), mat5: matGPU(5), mat6: matGPU(6), mat7: matGPU(7)
         )

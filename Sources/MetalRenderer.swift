@@ -384,7 +384,7 @@ final class MetalRenderer: NSObject {
         enc.drawIndexedPrimitives(type: .triangle, indexCount: stage.shadowQuadMesh.indexCount, indexType: .uint32, indexBuffer: stage.shadowQuadMesh.indexBuffer, indexBufferOffset: 0)
 
         // 2. NWH8 v2 角色本体（多材质合并单次 draw call）
-        var hu = stage.buildHeroUniforms()
+        var hu = stage.buildHeroUniforms(cameraPos: cp)
         let skinOff = stage.skinMatrixByteOffset(for: slot)
         enc.setRenderPipelineState(heroPso)
         enc.setDepthStencilState(depthWriteState)
