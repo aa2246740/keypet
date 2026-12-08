@@ -1753,9 +1753,10 @@ final class CharacterStage {
         }
         let hIdx = roles.head ?? roles.hips ?? 0
         let charM = characterModelMatrix()
-        let headW4 = charM * jointWorldMatrices[hIdx] * SIMD4<Float>(0, 0.22, 0, 1)
+        let headM: simd_float4x4 = charM * jointWorldMatrices[hIdx]
+        let headW4 = simd_mul(headM, SIMD4<Float>(0, 0.22, 0, 1))
         // 青筋挂在角色左额发冠外侧（经典漫感位置），避开眼睛、眉毛与脸颊表情区
-        let angerW4 = charM * jointWorldMatrices[hIdx] * SIMD4<Float>(-0.21, 0.29, 0.06, 1)
+        let angerW4 = simd_mul(headM, SIMD4<Float>(-0.21, 0.29, 0.06, 1))
         let m = deskRig.metrics
         let kbL = project(m.planeWorldPoint(x: m.kbCenterX + m.kbFrameW * 0.48, dz: m.kbCenterZ - m.kbFrameD * 0.45, h: 0.03))
         let kbR = project(m.planeWorldPoint(x: m.kbCenterX - m.kbFrameW * 0.48, dz: m.kbCenterZ - m.kbFrameD * 0.45, h: 0.03))
