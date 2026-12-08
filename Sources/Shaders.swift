@@ -581,7 +581,10 @@ fragment float4 kp_hero_frag(
     float3 baseCol = mat.baseFactor.rgb;
     float texAlpha = 1.0;
     if ((mFlags & 1u) != 0u) {
-        float4 ts = baseTex.sample(mipSamp, in.uv);
+        // 2.5D 立绘卡纸使用轻微负 mip bias，避免 Retina 屏幕 1:1 附近过早混入模糊低级 mip
+        float4 ts = (u.gazeAndPalette.w > 0.5)
+            ? baseTex.sample(mipSamp, in.uv, metal::bias(-0.35))
+            : baseTex.sample(mipSamp, in.uv);
         baseCol *= ts.rgb;
         texAlpha = ts.a;
     }

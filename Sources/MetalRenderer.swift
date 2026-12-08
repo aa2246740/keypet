@@ -71,7 +71,10 @@ final class MetalRenderer: NSObject {
     private let depthDisabledState: MTLDepthStencilState
     private let linearSampler: MTLSamplerState
     private let mipSampler: MTLSamplerState
+    private let keycapSampler: MTLSamplerState
 
+    let msaaSampleCount: Int
+    private var msaaColorTexture: MTLTexture?
     private var depthTexture: MTLTexture?
     private let mainRpd: MTLRenderPassDescriptor
 
@@ -109,10 +112,14 @@ final class MetalRenderer: NSObject {
         }
         self.device = dev
         self.commandQueue = q
+        // Apple Silicon 片上瓦片内存 4x MSAA（.memoryless 物理内存增量 0 字节，平滑键盘/桌垫/3D 模型/外轮廓锯齿）
+        let samples = (dev.supportsFamily(.apple1) && dev.supportsTextureSampleCount(4)) ? 4 : 1
+        self.msaaSampleCount = samples
 
         let lib = try dev.makeLibrary(source: KEYPET_METAL_SHADER_SOURCE, options: nil)
         func makePso(v: String, f: String, blend: Bool, depth: Bool = true) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
+            d.rasterSampleCount = samples
             d.vertexFunction = lib.makeFunction(name: v)
             d.fragmentFunction = lib.makeFunction(name: f)
             d.colorAttachments[0].pixelFormat = .bgra8Unorm
@@ -150,8 +157,16 @@ final class MetalRenderer: NSObject {
 
         let ls = MTLSamplerDescriptor(); ls.minFilter = .linear; ls.magFilter = .linear
         linearSampler = dev.makeSamplerState(descriptor: ls)!
-        let ms = MTLSamplerDescriptor(); ms.minFilter = .linear; ms.magFilter = .linear; ms.mipFilter = .linear
+        let ms = MTLSamplerDescriptor()
+        ms.minFilter = .linear; ms.magFilter = .linear; ms.mipFilter = .linear
+        ms.maxAnisotropy = 8
         mipSampler = dev.makeSamplerState(descriptor: ms)!
+        // 键帽图集按 4px 对齐外扩沟槽，保持各向同性三线性过滤（maxAnisotropy=1）并限制最高采样至 mip 2，
+        // 避免极低掠射角（如侧视图）下各向异性主轴采样跨出 4px 沟槽
+        let ks = MTLSamplerDescriptor()
+        ks.minFilter = .linear; ks.magFilter = .linear; ks.mipFilter = .linear
+        ks.lodMaxClamp = 2.0
+        keycapSampler = dev.makeSamplerState(descriptor: ks)!
 
         let rpd = MTLRenderPassDescriptor()
         rpd.colorAttachments[0].loadAction = .clear
@@ -277,13 +292,27 @@ final class MetalRenderer: NSObject {
 
     @objc private func onDisplayLinkTick(_ sender: CADisplayLink) { renderTick() }
 
-    private func ensureDepthTexture(width: Int, height: Int) {
-        if let dt = depthTexture, dt.width == width && dt.height == height { return }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: width, height: height, mipmapped: false)
-        d.usage = [.renderTarget]
-        // Apple Silicon 片上瓦片内存深度缓冲（物理内存 0 字节）
-        d.storageMode = device.supportsFamily(.apple1) ? .memoryless : .private
-        depthTexture = device.makeTexture(descriptor: d)
+    private func ensureRenderTargets(width: Int, height: Int) {
+        let needDepth = (depthTexture?.width != width || depthTexture?.height != height)
+        let needMsaa = (msaaSampleCount > 1) && (msaaColorTexture?.width != width || msaaColorTexture?.height != height)
+        if needDepth {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: width, height: height, mipmapped: false)
+            d.textureType = (msaaSampleCount > 1) ? .type2DMultisample : .type2D
+            d.sampleCount = msaaSampleCount
+            d.usage = [.renderTarget]
+            // Apple Silicon 片上瓦片内存深度缓冲（物理内存 0 字节）
+            d.storageMode = device.supportsFamily(.apple1) ? .memoryless : .private
+            depthTexture = device.makeTexture(descriptor: d)
+        }
+        if needMsaa {
+            let m = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+            m.textureType = .type2DMultisample
+            m.sampleCount = msaaSampleCount
+            m.usage = [.renderTarget]
+            // Apple Silicon 片上瓦片内存 4x MSAA 颜色缓冲（物理内存 0 字节）
+            m.storageMode = .memoryless
+            msaaColorTexture = device.makeTexture(descriptor: m)
+        }
     }
 
     func renderTick(preservePausedState: Bool = false) {
@@ -300,7 +329,7 @@ final class MetalRenderer: NSObject {
             let ds = layer.drawableSize
             let dw = Int(ds.width), dh = Int(ds.height)
             guard dw >= 4 && dh >= 4 else { return }
-            ensureDepthTexture(width: dw, height: dh)
+            ensureRenderTargets(width: dw, height: dh)
             guard let depthTex = depthTexture else { return }
 
             onBeforeFrameStep?(dt)
@@ -327,7 +356,18 @@ final class MetalRenderer: NSObject {
             guard let drawable = layer.nextDrawable(), let cmd = commandQueue.makeCommandBuffer() else {
                 mainThreadHeldSlotCount = 0; slotPool.release(slot); return
             }
-            mainRpd.colorAttachments[0].texture = drawable.texture
+            if msaaSampleCount > 1 {
+                guard let msaaTex = msaaColorTexture else {
+                    mainThreadHeldSlotCount = 0; slotPool.release(slot); return
+                }
+                mainRpd.colorAttachments[0].texture = msaaTex
+                mainRpd.colorAttachments[0].resolveTexture = drawable.texture
+                mainRpd.colorAttachments[0].storeAction = .multisampleResolve
+            } else {
+                mainRpd.colorAttachments[0].texture = drawable.texture
+                mainRpd.colorAttachments[0].resolveTexture = nil
+                mainRpd.colorAttachments[0].storeAction = .store
+            }
             mainRpd.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
             mainRpd.depthAttachment.texture = depthTex
             guard let enc = cmd.makeRenderCommandEncoder(descriptor: mainRpd) else {
@@ -430,7 +470,8 @@ final class MetalRenderer: NSObject {
             enc.setVertexBuffer(stage.deskRig.keyInstanceBuffer, offset: stage.deskRig.keyInstanceByteOffset(for: slot), index: 3)
             enc.setFragmentBytes(&ku, length: MemoryLayout<KeycapGroupUniforms>.stride, index: 2)
             enc.setFragmentTexture(stage.deskRig.kbAtlasTexture, index: 0)
-            enc.setFragmentSamplerState(linearSampler, index: 0)
+            // 使用各向同性且 lodMaxClamp=2 的 keycapSampler，匹配 4px 对齐外扩沟槽
+            enc.setFragmentSamplerState(keycapSampler, index: 0)
             enc.drawIndexedPrimitives(type: .triangle, indexCount: stage.deskRig.unitKeycapMesh.indexCount, indexType: .uint32, indexBuffer: stage.deskRig.unitKeycapMesh.indexBuffer, indexBufferOffset: 0, instanceCount: stage.deskRig.keyInstances.count)
         }
 
@@ -530,7 +571,7 @@ final class MetalRenderer: NSObject {
         let cd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: dw, height: dh, mipmapped: false)
         cd.usage = [.renderTarget, .shaderRead]; cd.storageMode = .shared
         guard let cTex = device.makeTexture(descriptor: cd) else { return nil }
-        ensureDepthTexture(width: dw, height: dh)
+        ensureRenderTargets(width: dw, height: dh)
         guard let dTex = depthTexture, let cmd = commandQueue.makeCommandBuffer() else { return nil }
         let aspect = Float(dw) / Float(dh)
         stage.updateCamera(aspect: aspect, viewportPx: SIMD2(Float(dw), Float(dh)))
@@ -542,9 +583,17 @@ final class MetalRenderer: NSObject {
             cpOvr = cam.0
         }
         let rpd = MTLRenderPassDescriptor()
-        rpd.colorAttachments[0].texture = cTex
+        if msaaSampleCount > 1 {
+            guard let msaaTex = msaaColorTexture else { return nil }
+            rpd.colorAttachments[0].texture = msaaTex
+            rpd.colorAttachments[0].resolveTexture = cTex
+            rpd.colorAttachments[0].storeAction = .multisampleResolve
+        } else {
+            rpd.colorAttachments[0].texture = cTex
+            rpd.colorAttachments[0].resolveTexture = nil
+            rpd.colorAttachments[0].storeAction = .store
+        }
         rpd.colorAttachments[0].loadAction = .clear
-        rpd.colorAttachments[0].storeAction = .store
         rpd.colorAttachments[0].clearColor = bg
         rpd.depthAttachment.texture = dTex
         rpd.depthAttachment.loadAction = .clear

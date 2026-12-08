@@ -5,12 +5,14 @@
 // 16/32 位索引、逐片段稀疏轨道、SHA-256 与可选 Ed25519 清单签名。
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 
 function parseArgs(argv) {
-  const args = { _: [], profile: 'standard', maxTris: 40000, maxVerts: 30000, maxJoints: 64, maxMorphs: 8, maxMorphVerts: 4000, maxTex: 1024, maxAnimBytes: 2 * 1024 * 1024, maxPackBytes: 8 * 1024 * 1024, allowLegacyBudget: false, texSize: 512, sampleHz: 30.0, legacyUvEyes: false, signKey: null, updateManifest: null, auditOut: null };
+  const args = { _: [], profile: 'standard', maxTris: 40000, maxVerts: 30000, maxJoints: 64, maxMorphs: 8, maxMorphVerts: 4000, maxTex: 1024, maxAnimBytes: 2 * 1024 * 1024, maxPackBytes: 8 * 1024 * 1024, allowLegacyBudget: false, texSize: 512, texFormat: 'rgba8', sampleHz: 30.0, legacyUvEyes: false, signKey: null, updateManifest: null, auditOut: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--profile') args.profile = String(argv[++i]);
@@ -19,6 +21,7 @@ function parseArgs(argv) {
     else if (a === '--max-morph-verts') args.maxMorphVerts = Number(argv[++i]);
     else if (a === '--max-pack-bytes') args.maxPackBytes = Number(argv[++i]);
     else if (a === '--tex-size') args.texSize = Number(argv[++i]);
+    else if (a === '--tex-format') args.texFormat = String(argv[++i]).toLowerCase();
     else if (a === '--sample-hz') args.sampleHz = Number(argv[++i]);
     else if (a === '--legacy-uv-eyes') args.legacyUvEyes = true;
     else if (a === '--allow-legacy-budget') args.allowLegacyBudget = true;
@@ -29,7 +32,7 @@ function parseArgs(argv) {
     else args._.push(a);
   }
   if (args._.length < 2) {
-    console.error('Usage: bake-character.mjs <input.glb> <output.nwskel> [--profile standard|hifi] [--manifest manifest.json] [--audit audit.json] [--tex-size 512] [--max-pack-bytes N] [--legacy-uv-eyes] [--allow-legacy-budget] [--sign-key ed25519.pem]');
+    console.error('Usage: bake-character.mjs <input.glb> <output.nwskel> [--profile standard|hifi] [--manifest manifest.json] [--audit audit.json] [--tex-size 512] [--tex-format rgba8|astc4x4] [--max-pack-bytes N] [--legacy-uv-eyes] [--allow-legacy-budget] [--sign-key ed25519.pem]');
     process.exit(2);
   }
   if (args.profile === 'hifi') {
@@ -41,6 +44,13 @@ function parseArgs(argv) {
     args.maxPackBytes = Math.max(args.maxPackBytes, 48 * 1024 * 1024);
   } else if (args.profile !== 'standard') {
     throw new Error(`Unknown profile: ${args.profile} (expected standard or hifi)`);
+  }
+  if (args.texFormat !== 'rgba8' && args.texFormat !== 'astc4x4') {
+    throw new Error(`Unknown --tex-format: ${args.texFormat} (expected rgba8 or astc4x4)`);
+  }
+  if (args.texFormat === 'astc4x4') {
+    // ASTC 4x4 (8 bpp) 相对 RGBA8 (32 bpp) 体积缩小 4 倍：2048x2048 仅占 5.33 MB，与 1024x1024 RGBA8 持平
+    args.maxTex = Math.max(args.maxTex, 2048);
   }
   if (args.allowLegacyBudget) {
     args.maxTris = Math.max(args.maxTris, 60000);
@@ -669,7 +679,52 @@ function boxDownsample2x(src, sw, sh) {
   return { width: dw, height: dh, rgba: dst };
 }
 
+function encodePngRGBA(rgba, w, h) {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, 4, 'ascii');
+    data.copy(out, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; ihdr[9] = 6;
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    raw[y * (w * 4 + 1)] = 0;
+    Buffer.from(rgba.buffer, rgba.byteOffset + y * w * 4, w * 4).copy(raw, y * (w * 4 + 1) + 1);
+  }
+  const idat = zlib.deflateSync(raw, { level: 1 });
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0))]);
+}
+
+function resolveAstcenc() {
+  const cands = [process.env.KEYPET_ASTCENC, 'astcenc', 'astcenc-neon'].filter(Boolean);
+  for (const c of cands) {
+    try {
+      execFileSync(c, ['-help'], { stdio: 'ignore' });
+      return c;
+    } catch {}
+  }
+  throw new Error('astcenc not found (set KEYPET_ASTCENC=/path/to/astcenc)');
+}
+
 let texWidth = 0, texHeight = 0, texMipLevels = 0, texTotalBytes = 0;
+let texHasTransparent = false;
+const isAstc4x4 = (opts.texFormat === 'astc4x4');
 let decodedSourceTex = null;
 const mipLevels = [];
 if (primaryTextureImageIdx >= 0) {
@@ -683,12 +738,44 @@ if (primaryTextureImageIdx >= 0) {
   let cur = decodedSourceTex;
   const targetMax = Math.min(opts.texSize, opts.maxTex);
   while (cur.width > targetMax || cur.height > targetMax) cur = boxDownsample2x(cur.rgba, cur.width, cur.height);
+  const mip0 = cur;
+  const totalPx = mip0.width * mip0.height;
+  const step = Math.max(1, Math.floor(totalPx / 8192));
+  for (let pi = 0; pi < totalPx; pi += step) {
+    if (mip0.rgba[pi * 4 + 3] < 200) { texHasTransparent = true; break; }
+  }
   mipLevels.push(cur);
   while (cur.width > 1 || cur.height > 1) { cur = boxDownsample2x(cur.rgba, cur.width, cur.height); mipLevels.push(cur); }
   texWidth = mipLevels[0].width;
   texHeight = mipLevels[0].height;
   texMipLevels = mipLevels.length;
-  texTotalBytes = mipLevels.reduce((s, m) => s + m.rgba.byteLength, 0);
+  if (isAstc4x4) {
+    const astcBin = resolveAstcenc();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kp-astc-'));
+    try {
+      for (let li = 0; li < mipLevels.length; li++) {
+        const m = mipLevels[li];
+        const pngP = path.join(tmpDir, `m${li}.png`);
+        const astcP = path.join(tmpDir, `m${li}.astc`);
+        fs.writeFileSync(pngP, encodePngRGBA(m.rgba, m.width, m.height));
+        const encArgs = ['-cl', pngP, astcP, '4x4', li <= 2 ? '-thorough' : '-medium', '-silent'];
+        // 禁止传 -a 1：alpha=0 权重归零会让 ASTC 在 4x4 边界块写入任意暗色 RGB 端点，破坏预扩边并在三线性采样下产生 1px 暗点
+        execFileSync(astcBin, encArgs, { stdio: 'inherit' });
+        const rawAstc = fs.readFileSync(astcP);
+        const expLen = Math.ceil(m.width / 4) * Math.ceil(m.height / 4) * 16;
+        if (rawAstc.byteLength !== 16 + expLen) {
+          throw new Error(`ASTC mip${li} size mismatch: got ${rawAstc.byteLength - 16}, expected ${expLen}`);
+        }
+        m.payload = rawAstc.subarray(16);
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+    texTotalBytes = mipLevels.reduce((s, m) => s + m.payload.byteLength, 0);
+  } else {
+    for (const m of mipLevels) m.payload = Buffer.from(m.rgba.buffer, m.rgba.byteOffset, m.rgba.byteLength);
+    texTotalBytes = mipLevels.reduce((s, m) => s + m.payload.byteLength, 0);
+  }
 }
 
 // 可选：兼容旧版 UV 眼岛模式（仅 --legacy-uv-eyes 显式开启，绝不默认盲找）
@@ -951,6 +1038,8 @@ if (anyVertexColor) hFlags |= 2;
 if (useIndex32) hFlags |= 4;
 if (hasLegacyUvEyes) hFlags |= 8;
 if (morphTargetCount > 0 && morphAffectedCount > 0) hFlags |= 16;
+if (texTotalBytes > 0 && isAstc4x4) hFlags |= 32;
+if (texTotalBytes > 0 && texHasTransparent) hFlags |= 64;
 out.writeUInt32LE(hFlags, 8);
 out.writeUInt32LE(vertexCount, 12);
 out.writeUInt32LE(indexCount, 16);
@@ -1065,11 +1154,11 @@ for (let i=0;i<bakedClips.length;i++) {
   c.framesBuf.copy(out, c.framesOffset);
 }
 
-// Mipmap 贴图
+// Mipmap 贴图（RGBA8 或 ASTC 4x4 硬件压缩块）
 let to = textureOffset;
 for (const m of mipLevels) {
-  Buffer.from(m.rgba.buffer, m.rgba.byteOffset, m.rgba.byteLength).copy(out, to);
-  to += m.rgba.byteLength;
+  m.payload.copy(out, to);
+  to += m.payload.byteLength;
 }
 
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -1092,4 +1181,4 @@ if (opts.updateManifest && fs.existsSync(opts.updateManifest)) {
 }
 
 const dtMs = (performance.now() - t0).toFixed(0);
-console.log(`BAKED NWH8 v2: ${path.basename(outPath)} (${(totalFileSize/1024).toFixed(1)} KB, verts=${vertexCount}, tris=${triCount}, mats=${materials.length}, joints=${jointCount}, morphs=${morphTargetCount}/${morphAffectedCount}, clips=${bakedClips.length}, tex=${texWidth}x${texHeight}, sha256=${sha256.slice(0,12)}..., ${dtMs}ms)`);
+console.log(`BAKED NWH8 v2: ${path.basename(outPath)} (${(totalFileSize/1024).toFixed(1)} KB, verts=${vertexCount}, tris=${triCount}, mats=${materials.length}, joints=${jointCount}, morphs=${morphTargetCount}/${morphAffectedCount}, clips=${bakedClips.length}, tex=${texWidth}x${texHeight}:${isAstc4x4 ? 'astc4x4' : 'rgba8'}, sha256=${sha256.slice(0,12)}..., ${dtMs}ms)`);

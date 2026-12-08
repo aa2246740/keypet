@@ -116,6 +116,13 @@ final class KeyPetMetalView: NSView {
         renderer.attach(to: self)
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        // 跨屏拖动（如 1080p 1x 外接屏 -> MacBook Pro 2x Retina 内屏）立即同步 contentsScale、drawableSize 与刷新率
+        updateDrawableSize()
+        renderer.markNeedsRedraw()
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         updateDrawableSize()
@@ -123,9 +130,13 @@ final class KeyPetMetalView: NSView {
 
     func updateDrawableSize() {
         guard let l = layer as? CAMetalLayer else { return }
-        let sc = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-        l.contentsScale = sc
-        l.drawableSize = CGSize(width: max(4, bounds.width * sc), height: max(4, bounds.height * sc))
+        let sc = window?.backingScaleFactor ?? window?.screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let targetW = max(4.0, (bounds.width * sc).rounded())
+        let targetH = max(4.0, (bounds.height * sc).rounded())
+        if l.contentsScale != sc { l.contentsScale = sc }
+        if l.drawableSize.width != targetW || l.drawableSize.height != targetH {
+            l.drawableSize = CGSize(width: targetW, height: targetH)
+        }
     }
 
     func reevaluateClickThrough() {
@@ -950,23 +961,49 @@ struct KeyPetMain {
             for (sl, p) in props { r.stage.equipProp(p, in: sl) }
             let frames = 1800
             let dw = 630, dh = 660
+            let sc = r.msaaSampleCount
             let cd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: dw, height: dh, mipmapped: false)
             cd.usage = [.renderTarget]; cd.storageMode = .private
             let cTex = r.device.makeTexture(descriptor: cd)!
             let dd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: dw, height: dh, mipmapped: false)
+            dd.textureType = (sc > 1) ? .type2DMultisample : .type2D
+            dd.sampleCount = sc
             dd.usage = [.renderTarget]; dd.storageMode = r.device.supportsFamily(.apple1) ? .memoryless : .private
             let dTex = r.device.makeTexture(descriptor: dd)!
             let rpd = MTLRenderPassDescriptor()
-            rpd.colorAttachments[0].texture = cTex; rpd.colorAttachments[0].loadAction = .clear; rpd.colorAttachments[0].storeAction = .dontCare
+            if sc > 1 {
+                let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: dw, height: dh, mipmapped: false)
+                md.textureType = .type2DMultisample
+                md.sampleCount = sc
+                md.usage = [.renderTarget]
+                md.storageMode = .memoryless
+                let mTex = r.device.makeTexture(descriptor: md)!
+                rpd.colorAttachments[0].texture = mTex
+                rpd.colorAttachments[0].resolveTexture = cTex
+                rpd.colorAttachments[0].loadAction = .clear
+                rpd.colorAttachments[0].storeAction = .multisampleResolve
+            } else {
+                rpd.colorAttachments[0].texture = cTex
+                rpd.colorAttachments[0].loadAction = .clear
+                rpd.colorAttachments[0].storeAction = .dontCare
+            }
             rpd.depthAttachment.texture = dTex; rpd.depthAttachment.loadAction = .clear; rpd.depthAttachment.storeAction = .dontCare; rpd.depthAttachment.clearDepth = 1
 
             let benchPool = FrameSlotPool(slotCount: 3)
+            let statsLock = NSLock()
+            var completedFrames = 0
+            var failedFrames = 0
+            var totalGpuSec: Double = 0
+            var timedGpuFrames = 0
             let t0 = CACurrentMediaTime()
             var stageCpu: Double = 0
             let codes: [UInt16] = [0x00, 0x01, 0x02, 0x03, 0x05, 0x26, 0x28, 0x31]
             for f in 0..<frames {
                 autoreleasepool {
-                    guard let slot = benchPool.acquire(timeout: .now() + .seconds(2)) else { return }
+                    guard let slot = benchPool.acquire(timeout: .now() + .seconds(2)) else {
+                        statsLock.lock(); failedFrames += 1; statsLock.unlock()
+                        return
+                    }
                     if f % 4 == 0 {
                         let c = codes[(f / 4) % codes.count]
                         r.stage.onKeyDown(keyCode: c, isRepeat: false)
@@ -981,19 +1018,41 @@ struct KeyPetMain {
                     if let cmd = r.commandQueue.makeCommandBuffer(), let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) {
                         r.encodeScene(into: enc, viewportW: dw, viewportH: dh, frameSlot: slot, viewProjOverride: nil, camPosOverride: nil)
                         enc.endEncoding()
-                        cmd.addCompletedHandler { _ in benchPool.release(slot) }
+                        cmd.addCompletedHandler { cb in
+                            statsLock.lock()
+                            if cb.status == .completed {
+                                completedFrames += 1
+                                if cb.gpuEndTime > cb.gpuStartTime {
+                                    totalGpuSec += (cb.gpuEndTime - cb.gpuStartTime)
+                                    timedGpuFrames += 1
+                                }
+                            } else {
+                                failedFrames += 1
+                            }
+                            statsLock.unlock()
+                            benchPool.release(slot)
+                        }
                         cmd.commit()
                     } else {
+                        statsLock.lock(); failedFrames += 1; statsLock.unlock()
                         benchPool.release(slot)
                     }
                 }
             }
-            _ = benchPool.drain(timeoutMs: 3000)
+            let drained = benchPool.drain(timeoutMs: 3000)
+            statsLock.lock()
+            let doneCount = completedFrames
+            let errCount = failedFrames
+            let gpuMsPerFrame = timedGpuFrames > 0 ? (totalGpuSec / Double(timedGpuFrames)) * 1000.0 : -1.0
+            statsLock.unlock()
+            if !drained || errCount > 0 || doneCount != frames {
+                throw NSError(domain: "Bench", code: 2, userInfo: [NSLocalizedDescriptionKey: "incomplete GPU bench: completed=\(doneCount)/\(frames) failed=\(errCount) drained=\(drained)"])
+            }
             let wall = CACurrentMediaTime() - t0
             let fpEnd = currentPhysFootprintMB()
             let stageMsPerFrame = (stageCpu / Double(frames)) * 1000.0
             let cpuEq120 = (stageCpu / (Double(frames) / 120.0)) * 100.0
-            print(String(format: "BENCH_OK pack=%@ joints=%d tris=%d props=%d frames=%d wall=%.3fs stage_ms=%.3f cpu_stage_120hz=%.2f%% fp_start=%.2fMB fp_end=%.2fMB", pk.id, r.stage.asset.joints.count, r.stage.asset.indexCount/3, props.count, frames, wall, stageMsPerFrame, cpuEq120, fpStart, fpEnd))
+            print(String(format: "BENCH_OK pack=%@ joints=%d tris=%d props=%d frames=%d wall=%.3fs stage_ms=%.3f gpu_ms=%.3f cpu_stage_120hz=%.2f%% fp_start=%.2fMB fp_end=%.2fMB", pk.id, r.stage.asset.joints.count, r.stage.asset.indexCount/3, props.count, doneCount, wall, stageMsPerFrame, gpuMsPerFrame, cpuEq120, fpStart, fpEnd))
             return 0
         } catch {
             fputs("BENCH_FAIL: \(error)\n", stderr)

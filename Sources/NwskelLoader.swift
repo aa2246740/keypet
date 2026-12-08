@@ -587,6 +587,8 @@ enum NwskelLoader {
             let flags = base.loadUnaligned(fromByteOffset: 8, as: UInt32.self)
             let useIndex32 = (flags & 4) != 0
             let hasLegacyUv = (flags & 8) != 0
+            let isAstc4x4 = (flags & 32) != 0
+            let hasTransparentFlag = (flags & 64) != 0
             let vertexCount = u32(12)
             let indexCount = u32(16)
             let materialCount = u32(20)
@@ -826,32 +828,62 @@ enum NwskelLoader {
                     throw fail(42, "Invalid texture dimensions")
                 }
                 var expMips = 0, expBytes = 0, mw = texWidth, mh = texHeight
-                while true {
-                    expMips += 1; expBytes += mw * mh * 4
-                    if mw == 1 && mh == 1 { break }
-                    mw = max(1, mw >> 1); mh = max(1, mh >> 1)
+                if isAstc4x4 {
+                    guard device.supportsFamily(.apple2) else {
+                        throw fail(45, "ASTC 4x4 texture requires Apple Silicon GPU")
+                    }
+                    while true {
+                        expMips += 1
+                        let bx = (mw + 3) >> 2
+                        let by = (mh + 3) >> 2
+                        expBytes += bx * by * 16
+                        if mw == 1 && mh == 1 { break }
+                        mw = max(1, mw >> 1); mh = max(1, mh >> 1)
+                    }
+                    guard expMips == texMipLevels && expBytes == texTotalBytes else { throw fail(43, "ASTC mipmap chain mismatch") }
+                    hasTransparentPixels = hasTransparentFlag
+                    let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .astc_4x4_ldr, width: texWidth, height: texHeight, mipmapped: true)
+                    td.mipmapLevelCount = texMipLevels
+                    td.usage = [.shaderRead]
+                    guard let t = device.makeTexture(descriptor: td) else { throw fail(44, "Failed to create ASTC texture") }
+                    var to = texOff; mw = texWidth; mh = texHeight
+                    for lvl in 0..<texMipLevels {
+                        let bx = (mw + 3) >> 2
+                        let by = (mh + 3) >> 2
+                        let bpr = bx * 16
+                        t.replace(region: MTLRegionMake2D(0, 0, mw, mh), mipmapLevel: lvl, withBytes: base.advanced(by: to), bytesPerRow: bpr)
+                        to += bpr * by
+                        mw = max(1, mw >> 1); mh = max(1, mh >> 1)
+                    }
+                    baseTex = t
+                } else {
+                    while true {
+                        expMips += 1; expBytes += mw * mh * 4
+                        if mw == 1 && mh == 1 { break }
+                        mw = max(1, mw >> 1); mh = max(1, mh >> 1)
+                    }
+                    guard expMips == texMipLevels && expBytes == texTotalBytes else { throw fail(43, "Mipmap chain mismatch") }
+                    // 采样检查 mip0 是否含 RGBA 透明裁切像素（供暗底白边校验区分立绘与纯不透明 3D）
+                    let pxPtr = base.advanced(by: texOff).assumingMemoryBound(to: UInt8.self)
+                    let totalPx = texWidth * texHeight
+                    let step = max(1, totalPx / 8192)
+                    var pi = 0
+                    while pi < totalPx {
+                        if pxPtr[pi * 4 + 3] < 200 { hasTransparentPixels = true; break }
+                        pi += step
+                    }
+                    let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: texWidth, height: texHeight, mipmapped: true)
+                    td.mipmapLevelCount = texMipLevels
+                    td.usage = [.shaderRead]
+                    guard let t = device.makeTexture(descriptor: td) else { throw fail(44, "Failed to create texture") }
+                    var to = texOff; mw = texWidth; mh = texHeight
+                    for lvl in 0..<texMipLevels {
+                        t.replace(region: MTLRegionMake2D(0, 0, mw, mh), mipmapLevel: lvl, withBytes: base.advanced(by: to), bytesPerRow: mw * 4)
+                        to += mw * mh * 4
+                        mw = max(1, mw >> 1); mh = max(1, mh >> 1)
+                    }
+                    baseTex = t
                 }
-                guard expMips == texMipLevels && expBytes == texTotalBytes else { throw fail(43, "Mipmap chain mismatch") }
-                // 采样检查 mip0 是否含 RGBA 透明裁切像素（供暗底白边校验区分立绘与纯不透明 3D）
-                let pxPtr = base.advanced(by: texOff).assumingMemoryBound(to: UInt8.self)
-                let totalPx = texWidth * texHeight
-                let step = max(1, totalPx / 8192)
-                var pi = 0
-                while pi < totalPx {
-                    if pxPtr[pi * 4 + 3] < 200 { hasTransparentPixels = true; break }
-                    pi += step
-                }
-                let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: texWidth, height: texHeight, mipmapped: true)
-                td.mipmapLevelCount = texMipLevels
-                td.usage = [.shaderRead]
-                guard let t = device.makeTexture(descriptor: td) else { throw fail(44, "Failed to create texture") }
-                var to = texOff; mw = texWidth; mh = texHeight
-                for lvl in 0..<texMipLevels {
-                    t.replace(region: MTLRegionMake2D(0, 0, mw, mh), mipmapLevel: lvl, withBytes: base.advanced(by: to), bytesPerRow: mw * 4)
-                    to += mw * mh * 4
-                    mw = max(1, mw >> 1); mh = max(1, mh >> 1)
-                }
-                baseTex = t
             } else {
                 baseTex = makeWhitePlaceholderTexture(device: device)
             }

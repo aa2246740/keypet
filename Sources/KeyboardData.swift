@@ -340,22 +340,24 @@ func buildKeycapAtlasTexture(device: MTLDevice, keyDefs: [AnsiKeyDef], theme: Ke
     let isCompact = keyDefs.count <= 72
     let atlasW = isCompact ? 512 : 1024
     let cellH = isCompact ? 44 : 56
-    let pad = 3
-    var rects: [(x: Int, y: Int, w: Int, h: Int)] = []
+    let extrude = 4
+    let pad = extrude * 2
+    var rects: [(x: Int, y: Int, w: Int, h: Int, extR: Int)] = []
     rects.reserveCapacity(keyDefs.count)
 
-    var curX = pad
-    var curY = pad
+    var curX = extrude
+    var curY = extrude
     for def in keyDefs {
         let cw = max(cellH, Int(round(Double(cellH) * Double(def.uWidth))))
-        if curX + cw + pad > atlasW {
-            curX = pad
+        let cwAligned = (cw + 3) & ~3
+        if curX + cwAligned + extrude > atlasW {
+            curX = extrude
             curY += cellH + pad
         }
-        rects.append((curX, curY, cw, cellH))
-        curX += cw + pad
+        rects.append((curX, curY, cw, cellH, extrude + (cwAligned - cw)))
+        curX += cwAligned + pad
     }
-    let rawH = curY + cellH + pad
+    let rawH = curY + cellH + extrude
     var atlasH = 256
     while atlasH < rawH && atlasH < 2048 { atlasH *= 2 }
 
@@ -427,8 +429,11 @@ func buildKeycapAtlasTexture(device: MTLDevice, keyDefs: [AnsiKeyDef], theme: Ke
                 }
             }
 
+            // 向 4px 对齐沟槽外扩键帽底色，避免 mip 0..2 降采样与各向异性过滤混入透明黑边
+            let extL = CGFloat(extrude)
+            let extR = CGFloat(r.extR)
             ctx.setFillColor(red: bg.0, green: bg.1, blue: bg.2, alpha: 1)
-            ctx.fill(CGRect(x: rx, y: ry, width: rw, height: rh))
+            ctx.fill(CGRect(x: rx - extL, y: ry - extL, width: rw + extL + extR, height: rh + extL * 2))
 
             ctx.setStrokeColor(red: 1, green: 1, blue: 1, alpha: 0.46)
             ctx.setLineWidth(2.0 * fontScale)
