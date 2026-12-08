@@ -41,10 +41,10 @@
       "ACT_Cheer"
     ],
     "totalAnimBytes": 29628,
-    "texWidth": 1024,
-    "texHeight": 1024,
-    "texMipLevels": 11,
-    "texTotalBytes": 5592404,
+    "texWidth": 2048,
+    "texHeight": 2048,
+    "texMipLevels": 12,
+    "texTotalBytes": 5592432,
     "hasVertexColor": true,
     "hasLegacyUvEyes": false,
     "boundsMin": [
@@ -57,8 +57,9 @@
       1.0031,
       0.3379
     ],
-    "fileBytes": 6235272,
-    "estimatedGpuResidentBytes": 6202220
+    "fileBytes": 6235300,
+    "estimatedGpuResidentBytes": 6202248,
+    "texFormat": "astc_4x4_ldr"
   },
   "budgets": {
     "maxTris": 40000,
@@ -66,7 +67,7 @@
     "maxJoints": 64,
     "maxMorphs": 8,
     "maxMorphVerts": 4000,
-    "maxTex": 1024,
+    "maxTex": 2048,
     "maxAnimBytes": 2097152,
     "maxPackBytes": 8388608
   }
