@@ -41,7 +41,7 @@ CASES = [
 def check_hygiene():
     assert BIN.exists(), f"Missing binary {BIN}"
     res = APP / "Contents" / "Resources"
-    for doc in ("LICENSE", "LICENSE-ASSETS.md", "THIRD_PARTY_NOTICES.md"):
+    for doc in ("LICENSE", "LICENSE-ASSETS.md", "THIRD_PARTY_NOTICES.md", "NOTICE"):
         assert (res / doc).exists(), f"Missing {doc}"
 
     # 白名单校验公开仓 docs / scripts，防止无关或私有文件混入

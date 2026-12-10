@@ -39,7 +39,7 @@ strip -x "$BIN_DIR/KeyPet"
 # 拷贝内置角色包（CC BY-NC-SA 4.0 非商用）与起步饰品包
 cp -R "$ROOT_DIR/assets/characters/"*.keypet "$RES_DIR/characters/"
 cp -R "$ROOT_DIR/assets/props/"* "$RES_DIR/props/"
-cp "$ROOT_DIR/LICENSE" "$ROOT_DIR/LICENSE-ASSETS.md" "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$RES_DIR/"
+cp "$ROOT_DIR/LICENSE" "$ROOT_DIR/LICENSE-ASSETS.md" "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$ROOT_DIR/NOTICE" "$RES_DIR/"
 
 cat > "$CONTENTS/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
