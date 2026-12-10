@@ -610,11 +610,13 @@ enum RigValidator {
                 let lipW = xform(trayM, SIMD3<Float>(m.padCenterX, padBotY, farEdgeZ))
                 let lipScreenY = projY(lipW) ?? 440.0
                 for (sideName, hVerts) in [("L", handVertsL), ("R", handVertsR)] where !hVerts.isEmpty {
-                    let st = max(1, hVerts.count / 48)
+                    let activeVerts = hVerts.filter { stage.evalLocalScale[Int(asset.cpuPrimaryJoint[$0])].x > 0.1 }
+                    guard !activeVerts.isEmpty else { continue }
+                    let st = max(1, activeVerts.count / 48)
                     var underHits = 0
                     var maxBelowPx: Float = 0
-                    for k in stride(from: 0, to: hVerts.count, by: st) {
-                        let wp = xform(charM, evalSkinned(hVerts[k], skins, morphs))
+                    for k in stride(from: 0, to: activeVerts.count, by: st) {
+                        let wp = xform(charM, evalSkinned(activeVerts[k], skins, morphs))
                         let pl = xform(trayInv, wp)
                         let inPadX = abs(pl.x - m.padCenterX) <= m.padW * 0.52
                         if inPadX && pl.z >= kbNearEdgeZ - 0.015 && pl.y < padBotY - 0.010,

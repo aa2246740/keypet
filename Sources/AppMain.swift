@@ -1077,11 +1077,27 @@ struct KeyPetMain {
                 let a = try NwskelLoader.loadCharacter(device: dev, url: glm.modelURL, manifest: glm.manifest)
                 try check(a.joints.count == 23, "expected 23 joints on glm-fennec, got \(a.joints.count)")
                 try check(a.materials.count == 1, "expected 1 material on glm-fennec")
+                func checkHandPoseBones(_ loaded: NwskelAsset, _ packId: String) throws {
+                    guard let hL = loaded.jointIndexByName["Hand_L"], let hR = loaded.jointIndexByName["Hand_R"] else {
+                        try check(false, "\(packId) missing Hand_L/Hand_R"); return
+                    }
+                    for pose in ["Rest", "Press", "Mouse", "Open"] {
+                        let nL = "HandPose_\(pose)_L", nR = "HandPose_\(pose)_R"
+                        guard let iL = loaded.jointIndexByName[nL], loaded.joints[iL].parentIndex == hL else {
+                            try check(false, "\(packId) missing or misparented \(nL)"); return
+                        }
+                        guard let iR = loaded.jointIndexByName[nR], loaded.joints[iR].parentIndex == hR else {
+                            try check(false, "\(packId) missing or misparented \(nR)"); return
+                        }
+                    }
+                }
+                try checkHandPoseBones(a, glm.id)
                 // 校验其余 3 个内置包均可完整加载且 SHA-256 合法
-                for (u, expJoints) in [(claudeUrl, 23), (dsUrl, 23), (naiwaUrl, 23)] {
+                for (u, expJoints, checkPoses) in [(claudeUrl, 23, true), (dsUrl, 23, true), (naiwaUrl, 23, false)] {
                     let pk = try loadPackEntry(at: u.path)
                     let loaded = try NwskelLoader.loadCharacter(device: dev, url: pk.modelURL, manifest: pk.manifest)
                     try check(loaded.joints.count == expJoints, "expected \(expJoints) joints on \(pk.id), got \(loaded.joints.count)")
+                    if checkPoses { try checkHandPoseBones(loaded, pk.id) }
                 }
                 // 篡改 SHA-256 必须被拒
                 var bad = glm.manifest; bad.modelSha256 = String(repeating: "0", count: 64)
@@ -1124,25 +1140,34 @@ struct KeyPetMain {
                 r.stage.hardwareKeyDownChecker = { _ in false }
                 try check(r.stage.triggerOrganicAmbientMoment(now: fakeNow, lowPowerMode: false), "ambient moment should trigger")
                 try check(!r.stage.triggerOrganicAmbientMoment(now: fakeNow, lowPowerMode: true), "low power must block ambient")
-                // 校验 2.5D 四姿态原画手型互斥切换（静息 Rest / 敲键 Press / 握鼠 Mouse / 站姿 Open）
-                if let rL = r.stage.asset.jointIndexByName["HandPose_Rest_L"],
-                   let pL = r.stage.asset.jointIndexByName["HandPose_Press_L"],
-                   let oL = r.stage.asset.jointIndexByName["HandPose_Open_L"],
-                   let mR = r.stage.asset.jointIndexByName["HandPose_Mouse_R"] {
-                    r.stage.applyPoseSnapshot(seated: true)
-                    try check(r.stage.evalLocalScale[rL].x > 0.5 && r.stage.evalLocalScale[pL].x < 0.01, "idle hand pose must be Rest")
-                    r.stage.applyPoseSnapshot(seated: true, keys: ["A"], mouseNorm: SIMD2<Float>(0.2, 0.5))
-                    try check(r.stage.evalLocalScale[pL].x > 0.5 && r.stage.evalLocalScale[rL].x < 0.01, "key-down left hand pose must be Press")
-                    try check(r.stage.evalLocalScale[mR].x > 0.5, "mousing right hand pose must be Mouse")
-                    r.stage.applyPoseSnapshot(seated: false)
-                    try check(r.stage.evalLocalScale[oL].x > 0.5 && r.stage.evalLocalScale[rL].x < 0.01, "standing hand pose must be Open")
-                    r.stage.applyPoseSnapshot(seated: true)
-                }
-                // 0.12s 内按键立即打断
+                // 0.12s 内按键立即打断并收敛回 0 FPS
                 r.stage.onKeyDown(keyCode: 0x03, isRepeat: false)
                 _ = r.stage.onKeyUp(keyCode: 0x03)
                 for f in 0..<720 { fakeNow += 1.0/120.0; r.stage.step(1.0/120.0, frameSlot: f % 3) }
                 try check(r.stage.isSettled(), "DeskTyper must settle to 0 FPS after typing")
+                // 按住按键期间开始拖拽窗口并在拖拽中松键，结束后必须释放手部占用并收敛回 Rest + 0 FPS
+                guard let rL = r.stage.asset.jointIndexByName["HandPose_Rest_L"],
+                      let pL = r.stage.asset.jointIndexByName["HandPose_Press_L"],
+                      let oL = r.stage.asset.jointIndexByName["HandPose_Open_L"],
+                      let mR = r.stage.asset.jointIndexByName["HandPose_Mouse_R"] else {
+                    try check(false, "glm-fennec missing required HandPose_* joints"); return
+                }
+                r.stage.onKeyDown(keyCode: 0x00, isRepeat: false) // A
+                r.stage.onDragBegan()
+                _ = r.stage.onKeyUp(keyCode: 0x00)
+                r.stage.onDragEnded(willThrow: false)
+                for f in 0..<720 { fakeNow += 1.0/120.0; r.stage.step(1.0/120.0, frameSlot: f % 3) }
+                try check(r.stage.isSettled(), "DeskTyper must settle to 0 FPS after drag-while-holding-key")
+                try check(r.stage.evalLocalScale[rL].x > 0.5 && r.stage.evalLocalScale[pL].x < 0.01, "hand must return to Rest after drag")
+                // 校验 2.5D 四姿态原画手型互斥切换（静息 Rest / 敲键 Press / 握鼠 Mouse / 站姿 Open）
+                r.stage.applyPoseSnapshot(seated: true)
+                try check(r.stage.evalLocalScale[rL].x > 0.5 && r.stage.evalLocalScale[pL].x < 0.01, "idle hand pose must be Rest")
+                r.stage.applyPoseSnapshot(seated: true, keys: ["A"], mouseNorm: SIMD2<Float>(0.2, 0.5))
+                try check(r.stage.evalLocalScale[pL].x > 0.5 && r.stage.evalLocalScale[rL].x < 0.01, "key-down left hand pose must be Press")
+                try check(r.stage.evalLocalScale[mR].x > 0.5, "mousing right hand pose must be Mouse")
+                r.stage.applyPoseSnapshot(seated: false)
+                try check(r.stage.evalLocalScale[oL].x > 0.5 && r.stage.evalLocalScale[rL].x < 0.01, "standing hand pose must be Open")
+                r.stage.applyPoseSnapshot(seated: true)
             }),
             ("ambient_driver_zero_ik_and_settle", {
                 let base = try loadPackEntry(at: glmUrl.path)

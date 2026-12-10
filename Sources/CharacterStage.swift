@@ -658,6 +658,11 @@ final class CharacterStage {
         sitBlend = 0.0; armIKWeight = 0.0; overlayMaskWeight = 0.0
         cancelOneShot()
         heldKeysByCode.removeAll()
+        leftAssignedKeyId = nil; rightAssignedKeyId = nil
+        leftStrikeTimer = 0; rightStrikeTimer = 0
+        leftHandGoal = leftHomePos; rightHandGoal = rightHomePos
+        mousingUntil = -10.0
+        combo.syncHeldKeys([])
         deskRig.lockForPrivacy()
         holdAtClipTime = nil; idleBreathTimer = 1.8
         poseGeneration &+= 1
@@ -1351,12 +1356,10 @@ final class CharacterStage {
             let ax = rel.imag / sin(halfAng)
             rel = simd_quatf(ix: ax.x * sin(maxHalf), iy: ax.y * sin(maxHalf), iz: ax.z * sin(maxHalf), r: cos(maxHalf))
         }
-        let ident = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
-        evalLocalRots[handIdx] = simd_slerp(ident, rel, clampf(weight, 0, 1))
+        evalLocalRots[handIdx] = simd_slerp(evalLocalRots[handIdx], rel, clampf(weight, 0, 1))
     }
 
     private func applyHandPoseSelection(_ set: HandPoseBoneSet, activeIdx: Int?) {
-        guard set.hasAny else { return }
         let hidden = SIMD3<Float>(repeating: 1e-4)
         let shown = SIMD3<Float>(1, 1, 1)
         let chosen = activeIdx ?? set.rest ?? set.open ?? set.press ?? set.mouse
