@@ -66,7 +66,7 @@ final class CharacterStage {
     private(set) var skinMatrices: [simd_float4x4]
     private(set) var evalLocalRots: [simd_quatf]
     private var evalLocalTrans: [SIMD3<Float>]
-    private var evalLocalScale: [SIMD3<Float>]
+    private(set) var evalLocalScale: [SIMD3<Float>]
     private(set) var currentMorphWeights: [Float]
 
     // 臂长（仅 DeskTyper 且骨骼齐备时有效）
@@ -75,6 +75,20 @@ final class CharacterStage {
     private(set) var armL2: Float = 0.20
     private(set) var armR1: Float = 0.20
     private(set) var armR2: Float = 0.20
+
+    // 可选 2.5D 多姿态原画手型子骨（挂在 Hand_L / Hand_R 下，按敲键/握鼠/站姿欢呼互斥显示）
+    private struct HandPoseBoneSet {
+        let rest: Int?
+        let press: Int?
+        let mouse: Int?
+        let open: Int?
+        var hasAny: Bool { rest != nil || press != nil || mouse != nil || open != nil }
+        var allIndices: [Int] { [rest, press, mouse, open].compactMap { $0 } }
+    }
+    private let handPosesL: HandPoseBoneSet
+    private let handPosesR: HandPoseBoneSet
+    private var leftWristPitch: Float = 0
+    private var rightWristPitch: Float = 0
 
     // 外观与交互开关
     var isCelStyle: Bool = false
@@ -249,6 +263,18 @@ final class CharacterStage {
         self.sTail = SpringScalar(0, stiffness: sp.tailStiffness, damping: sp.tailDamping)
 
         self.hasArmIK = (manifest.driver == .deskTyper) && roles.hasDeskArmIK
+        self.handPosesL = HandPoseBoneSet(
+            rest: asset.jointIndexByName["HandPose_Rest_L"],
+            press: asset.jointIndexByName["HandPose_Press_L"],
+            mouse: asset.jointIndexByName["HandPose_Mouse_L"],
+            open: asset.jointIndexByName["HandPose_Open_L"]
+        )
+        self.handPosesR = HandPoseBoneSet(
+            rest: asset.jointIndexByName["HandPose_Rest_R"],
+            press: asset.jointIndexByName["HandPose_Press_R"],
+            mouse: asset.jointIndexByName["HandPose_Mouse_R"],
+            open: asset.jointIndexByName["HandPose_Open_R"]
+        )
         if let ll = roles.lowerArmL, let hl = roles.handL, let lr = roles.lowerArmR, let hr = roles.handR {
             self.armL1 = max(0.05, simd_length(asset.joints[ll].restTranslation))
             self.armL2 = max(0.05, simd_length(asset.joints[hl].restTranslation))
@@ -858,6 +884,7 @@ final class CharacterStage {
         if doubleBlinkPending || doubleBlinkGapTimer > 0.005 || ambientHeadTiltTimer > 0.01 || abs(ambientHeadTiltZ - ambientHeadTiltTarget) > 0.005 { return false }
         if awakenGlow > 0.02 || combo.isBusy || simTime <= mousingUntil { return false }
         if leftStrikeTimer > 0.005 || rightStrikeTimer > 0.005 { return false }
+        if abs(leftWristPitch) > 0.005 || abs(rightWristPitch) > 0.005 { return false }
         let tgt = desiredTargets()
         if abs(sitBlend - tgt.sit) > 0.005 || abs(trayBlend - tgt.tray) > 0.005 || abs(armIKWeight - tgt.ik) > 0.01 || abs(overlayMaskWeight - tgt.overlay) > 0.01 { return false }
         if manifest.desk.enabled && !deskRig.isSettled() { return false }
@@ -925,6 +952,9 @@ final class CharacterStage {
         }
         leftHandSpring.pos = leftHandGoal; leftHandSpring.vel = .zero
         rightHandSpring.pos = rightHandGoal; rightHandSpring.vel = .zero
+        leftStrikeTimer = 0; rightStrikeTimer = 0
+        leftWristPitch = (leftAssignedKeyId != nil && armIKWeight > 0.5) ? 0.11 : 0.0
+        rightWristPitch = ((rightAssignedKeyId != nil || (mouseNorm != nil && !privacy)) && armIKWeight > 0.5) ? 0.11 : 0.0
         sTorsoLean.value = manifest.posture.neutralLeanDeg; sTorsoLean.target = manifest.posture.neutralLeanDeg; sTorsoLean.velocity = 0
         sTorsoYaw.value = 0; sTorsoYaw.target = 0; sTorsoYaw.velocity = 0
         sTorsoRoll.value = 0; sTorsoRoll.target = 0; sTorsoRoll.velocity = 0
@@ -988,6 +1018,34 @@ final class CharacterStage {
         }
         leftStrikeTimer = max(0, leftStrikeTimer - safeDt)
         rightStrikeTimer = max(0, rightStrikeTimer - safeDt)
+
+        // 2.5D/3D 击键与握鼠腕部微抬-下扣弹性俯仰（无突跳，自动回零休眠）
+        let wristTargetPitch: (Float, Bool, Bool, Float) -> Float = { strikeT, keyHeld, mousing, clickPress in
+            if self.armIKWeight < 0.35 || self.privacyMode { return 0.0 }
+            if strikeT > 0.002 {
+                let u = 1.0 - clampf(strikeT / 0.11, 0, 1)
+                if u < 0.30 {
+                    return -0.09 * sin((u / 0.30) * .pi * 0.5)
+                } else if u < 0.72 {
+                    let k = (u - 0.30) / 0.42
+                    return mixf(-0.09, 0.21, smoothstepf(0, 1, k))
+                } else {
+                    let k = (u - 0.72) / 0.28
+                    return mixf(0.21, keyHeld ? 0.11 : 0.0, smoothstepf(0, 1, k))
+                }
+            }
+            if keyHeld { return 0.11 }
+            if mousing { return 0.08 + clampf(clickPress, 0, 1) * 0.12 }
+            return 0.0
+        }
+        let mClick = max(deskRig.mousePressL, deskRig.mousePressR)
+        let tgtPitchL = wristTargetPitch(leftStrikeTimer, leftAssignedKeyId != nil, false, 0)
+        let tgtPitchR = wristTargetPitch(rightStrikeTimer, rightAssignedKeyId != nil, isMousingActive && rightAssignedKeyId == nil, mClick)
+        let pitchAlpha = min(1.0, safeDt * 24.0)
+        leftWristPitch += (tgtPitchL - leftWristPitch) * pitchAlpha
+        rightWristPitch += (tgtPitchR - rightWristPitch) * pitchAlpha
+        if abs(leftWristPitch - tgtPitchL) < 0.003 { leftWristPitch = tgtPitchL }
+        if abs(rightWristPitch - tgtPitchR) < 0.003 { rightWristPitch = tgtPitchR }
         if blinkOverlayTimer > 0 {
             blinkOverlayTimer = max(0, blinkOverlayTimer - safeDt)
         } else if doubleBlinkPending {
@@ -1281,10 +1339,10 @@ final class CharacterStage {
         return deskRig.mousePalmWorldPos(trayMatrix: trayM, extraY: extraY)
     }
 
-    private func alignHandWristToDesk(lowerIdx: Int, handIdx: Int, targetYawRad: Float, weight: Float, maxAngleDeg: Float = 62.0) {
+    private func alignHandWristToDesk(lowerIdx: Int, handIdx: Int, targetYawRad: Float, targetPitchRad: Float = 0.0, weight: Float, maxAngleDeg: Float = 62.0) {
         if weight < 0.005 { return }
         let lowerModelQ = simd_quatf(jointWorldMatrices[lowerIdx])
-        let targetModelQ = quatRotY(targetYawRad)
+        let targetModelQ = quatRotY(targetYawRad) * quatRotX(targetPitchRad)
         var rel = lowerModelQ.inverse * targetModelQ
         if rel.real < 0 { rel = -rel }
         let halfAng = acos(clampf(rel.real, -1, 1))
@@ -1295,6 +1353,16 @@ final class CharacterStage {
         }
         let ident = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
         evalLocalRots[handIdx] = simd_slerp(ident, rel, clampf(weight, 0, 1))
+    }
+
+    private func applyHandPoseSelection(_ set: HandPoseBoneSet, activeIdx: Int?) {
+        guard set.hasAny else { return }
+        let hidden = SIMD3<Float>(repeating: 1e-4)
+        let shown = SIMD3<Float>(1, 1, 1)
+        let chosen = activeIdx ?? set.rest ?? set.open ?? set.press ?? set.mouse
+        for idx in set.allIndices {
+            evalLocalScale[idx] = (idx == chosen) ? shown : hidden
+        }
     }
 
     private func recomputeWorldJoints() {
@@ -1504,11 +1572,37 @@ final class CharacterStage {
             if manifest.posture.alignHandToDesk == true {
                 recomputeWorldJoints()
                 let mousingR = isMousingActive && rightAssignedKeyId == nil
-                // 静息态左右手沿前臂各微内偏 ~6°，抵消后使握鼠手掌正对鼠标 +Z 中缝、敲键手掌顺键列自然微摆正
-                alignHandWristToDesk(lowerIdx: lL, handIdx: hL, targetYawRad: 0.06, weight: armIKWeight * 0.52)
-                alignHandWristToDesk(lowerIdx: lR, handIdx: hR, targetYawRad: mousingR ? -0.11 : -0.06, weight: armIKWeight * (mousingR ? 0.90 : 0.52))
+                // 静息态左右手沿前臂各微内偏 ~6°，抵消后使握鼠手掌正对鼠标 +Z 中缝、敲键手掌顺键列自然微摆正并随击键轻弹
+                alignHandWristToDesk(lowerIdx: lL, handIdx: hL, targetYawRad: 0.06, targetPitchRad: leftWristPitch, weight: armIKWeight * 0.58)
+                alignHandWristToDesk(lowerIdx: lR, handIdx: hR, targetYawRad: mousingR ? -0.11 : -0.06, targetPitchRad: rightWristPitch, weight: armIKWeight * (mousingR ? 0.90 : 0.58))
                 recomputeWorldJoints()
             }
+        }
+
+        // 2.5D 多姿态原画手型互斥切换（静息 / 敲键下按 / 握鼠 / 站姿欢呼）
+        if handPosesL.hasAny {
+            let activeL: Int?
+            if armIKWeight < 0.35 || privacyMode {
+                activeL = handPosesL.open ?? handPosesL.rest
+            } else if leftAssignedKeyId != nil || leftStrikeTimer > 0.015 {
+                activeL = handPosesL.press ?? handPosesL.rest
+            } else {
+                activeL = handPosesL.rest ?? handPosesL.open
+            }
+            applyHandPoseSelection(handPosesL, activeIdx: activeL)
+        }
+        if handPosesR.hasAny {
+            let activeR: Int?
+            if armIKWeight < 0.35 || privacyMode {
+                activeR = handPosesR.open ?? handPosesR.rest
+            } else if isMousingActive && rightAssignedKeyId == nil {
+                activeR = handPosesR.mouse ?? handPosesR.press ?? handPosesR.rest
+            } else if rightAssignedKeyId != nil || rightStrikeTimer > 0.015 {
+                activeR = handPosesR.press ?? handPosesR.rest
+            } else {
+                activeR = handPosesR.rest ?? handPosesR.open
+            }
+            applyHandPoseSelection(handPosesR, activeIdx: activeR)
         }
 
         // 表情 Morph 叠算（严格隐私闭眼静默）

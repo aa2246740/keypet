@@ -199,11 +199,21 @@ enum RigValidator {
         if let bi = roles.bellyJiggle { torsoHeadJoints.insert(bi) }
         if let ni = roles.neck { torsoHeadJoints.insert(ni) }
         if let hi = headIdx { torsoHeadJoints.insert(hi) }
+        var handJointSetL = Set<Int>()
+        var handJointSetR = Set<Int>()
+        if let hl = roles.handL {
+            handJointSetL.insert(hl)
+            for (ji, j) in asset.joints.enumerated() where j.parentIndex == hl { handJointSetL.insert(ji) }
+        }
+        if let hr = roles.handR {
+            handJointSetR.insert(hr)
+            for (ji, j) in asset.joints.enumerated() where j.parentIndex == hr { handJointSetR.insert(ji) }
+        }
         var distalArmJoints = Set<Int>()
         if let ll = roles.lowerArmL { distalArmJoints.insert(ll) }
-        if let hl = roles.handL { distalArmJoints.insert(hl) }
+        distalArmJoints.formUnion(handJointSetL)
         if let lr = roles.lowerArmR { distalArmJoints.insert(lr) }
-        if let hr = roles.handR { distalArmJoints.insert(hr) }
+        distalArmJoints.formUnion(handJointSetR)
         var secJoints = Set<Int>(roles.tail)
         if let el = roles.earL { secJoints.insert(el) }
         if let er = roles.earR { secJoints.insert(er) }
@@ -297,8 +307,8 @@ enum RigValidator {
                 let pj = Int(asset.cpuPrimaryJoint[i])
                 if pj == roles.lowerArmL { foreVertsL.append(i) }
                 else if pj == roles.lowerArmR { foreVertsR.append(i) }
-                else if pj == roles.handL { handVertsL.append(i) }
-                else if pj == roles.handR { handVertsR.append(i) }
+                else if handJointSetL.contains(pj) { handVertsL.append(i) }
+                else if handJointSetR.contains(pj) { handVertsR.append(i) }
             }
         }
         // 为 3D 躯干+头闭合网格建立去重顶点缓存，加速 4 骨软蒙皮扫描

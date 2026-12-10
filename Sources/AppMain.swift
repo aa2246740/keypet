@@ -1075,10 +1075,10 @@ struct KeyPetMain {
                 let dev = MTLCreateSystemDefaultDevice()!
                 let glm = try loadPackEntry(at: glmUrl.path)
                 let a = try NwskelLoader.loadCharacter(device: dev, url: glm.modelURL, manifest: glm.manifest)
-                try check(a.joints.count == 15, "expected 15 joints on glm-fennec, got \(a.joints.count)")
+                try check(a.joints.count == 23, "expected 23 joints on glm-fennec, got \(a.joints.count)")
                 try check(a.materials.count == 1, "expected 1 material on glm-fennec")
                 // 校验其余 3 个内置包均可完整加载且 SHA-256 合法
-                for (u, expJoints) in [(claudeUrl, 15), (dsUrl, 15), (naiwaUrl, 23)] {
+                for (u, expJoints) in [(claudeUrl, 23), (dsUrl, 23), (naiwaUrl, 23)] {
                     let pk = try loadPackEntry(at: u.path)
                     let loaded = try NwskelLoader.loadCharacter(device: dev, url: pk.modelURL, manifest: pk.manifest)
                     try check(loaded.joints.count == expJoints, "expected \(expJoints) joints on \(pk.id), got \(loaded.joints.count)")
@@ -1106,15 +1106,15 @@ struct KeyPetMain {
                 try check(props.count == 4, "expected 4 starter props, got \(props.count)")
                 for (sl, pr) in props { r.stage.equipProp(pr, in: sl) }
                 try check(r.stage.activePropDraws().count == 4, "expected 4 active prop draws")
-                // 热切 15 骨 2.5D 浮雕 <-> 23 骨纯 3D 骨架 <-> 其余内置包，保留已装备饰品且无崩溃
+                // 热切 23 骨 2.5D 多姿态手型骨架 <-> 23 骨纯 3D 骨架 <-> 其余内置包，保留已装备饰品且无崩溃
                 try r.swapCharacterPack(to: naiwa, preserveEquipped: props)
                 try check(r.stage.asset.joints.count == 23 && r.stage.manifest.driver == .deskTyper, "naiwa v7 swap failed")
                 try r.swapCharacterPack(to: claude, preserveEquipped: props)
-                try check(r.stage.asset.joints.count == 15, "claude-chibi swap failed")
+                try check(r.stage.asset.joints.count == 23, "claude-chibi swap failed")
                 try r.swapCharacterPack(to: ds, preserveEquipped: props)
-                try check(r.stage.asset.joints.count == 15, "deepseek-whalechan swap failed")
+                try check(r.stage.asset.joints.count == 23, "deepseek-whalechan swap failed")
                 try r.swapCharacterPack(to: glm, preserveEquipped: props)
-                try check(r.stage.asset.joints.count == 15, "glm-fennec swap back failed")
+                try check(r.stage.asset.joints.count == 23, "glm-fennec swap back failed")
             }),
             ("desk_typer_120hz_settle_and_ambient_interrupt", {
                 let glm = try loadPackEntry(at: glmUrl.path)
@@ -1124,6 +1124,20 @@ struct KeyPetMain {
                 r.stage.hardwareKeyDownChecker = { _ in false }
                 try check(r.stage.triggerOrganicAmbientMoment(now: fakeNow, lowPowerMode: false), "ambient moment should trigger")
                 try check(!r.stage.triggerOrganicAmbientMoment(now: fakeNow, lowPowerMode: true), "low power must block ambient")
+                // 校验 2.5D 四姿态原画手型互斥切换（静息 Rest / 敲键 Press / 握鼠 Mouse / 站姿 Open）
+                if let rL = r.stage.asset.jointIndexByName["HandPose_Rest_L"],
+                   let pL = r.stage.asset.jointIndexByName["HandPose_Press_L"],
+                   let oL = r.stage.asset.jointIndexByName["HandPose_Open_L"],
+                   let mR = r.stage.asset.jointIndexByName["HandPose_Mouse_R"] {
+                    r.stage.applyPoseSnapshot(seated: true)
+                    try check(r.stage.evalLocalScale[rL].x > 0.5 && r.stage.evalLocalScale[pL].x < 0.01, "idle hand pose must be Rest")
+                    r.stage.applyPoseSnapshot(seated: true, keys: ["A"], mouseNorm: SIMD2<Float>(0.2, 0.5))
+                    try check(r.stage.evalLocalScale[pL].x > 0.5 && r.stage.evalLocalScale[rL].x < 0.01, "key-down left hand pose must be Press")
+                    try check(r.stage.evalLocalScale[mR].x > 0.5, "mousing right hand pose must be Mouse")
+                    r.stage.applyPoseSnapshot(seated: false)
+                    try check(r.stage.evalLocalScale[oL].x > 0.5 && r.stage.evalLocalScale[rL].x < 0.01, "standing hand pose must be Open")
+                    r.stage.applyPoseSnapshot(seated: true)
+                }
                 // 0.12s 内按键立即打断
                 r.stage.onKeyDown(keyCode: 0x03, isRepeat: false)
                 _ = r.stage.onKeyUp(keyCode: 0x03)
