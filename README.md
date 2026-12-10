@@ -2,7 +2,7 @@
 
 Native macOS Apple Silicon (Swift + Metal + SwiftUI) lightweight 3D / 2.5D keyboard & mouse desktop pet and AI coding agent companion. Zero Electron, zero WebView, ~31–38 MB RAM (Apple Silicon, no props), Retina 4x MSAA, ProMotion 120 Hz while typing, and automatic 0 FPS idle sleep.
 
-纯原生 macOS（Swift + Metal + SwiftUI）超轻量 3D / 2.5D 键鼠同步桌宠与 AI Agent 编程伴侣。零 Electron / 零 WebView，常驻内存约 31–38 MB（Apple Silicon 实测、无饰品），Retina 4× MSAA 渲染，打字与移鼠自适应 ProMotion 120 Hz，静置自动休眠至 0 FPS（0.0% 闲置 CPU）。
+纯原生 macOS（Swift + Metal + SwiftUI）超轻量 3D / 2.5D 键鼠同步桌宠与 AI Agent 编程伴侣。零 Electron / 零 WebView，实测内存占用约 31–38 MB（Apple Silicon、无饰品），Retina 4× MSAA 渲染，打字与移鼠自适应 ProMotion 120 Hz，静置自动休眠至 0 FPS（0.0% 闲置 CPU）。
 
 [Download Latest macOS ARM64 Release (DMG / ZIP)](https://github.com/aa2246740/keypet/releases/latest)
 
