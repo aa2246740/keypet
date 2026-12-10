@@ -1,8 +1,8 @@
 # KeyPet
 
-Native macOS Apple Silicon (Swift + Metal + SwiftUI) lightweight 3D / 2.5D keyboard & mouse desktop pet and AI coding agent companion. Zero Electron, zero WebView, ~33 MB RAM, Retina 4x MSAA, ProMotion 120 Hz while typing, and automatic 0 FPS idle sleep.
+Native macOS Apple Silicon (Swift + Metal + SwiftUI) lightweight 3D / 2.5D keyboard & mouse desktop pet and AI coding agent companion. Zero Electron, zero WebView, ~31–38 MB RAM (Apple Silicon, no props), Retina 4x MSAA, ProMotion 120 Hz while typing, and automatic 0 FPS idle sleep.
 
-纯原生 macOS（Swift + Metal + SwiftUI）超轻量 3D / 2.5D 键鼠同步桌宠与 AI Agent 编程伴侣。零 Electron / 零 WebView，常驻内存约 33 MB，Retina 4× MSAA 渲染，打字与移鼠自适应 ProMotion 120 Hz，静置自动休眠至 0 FPS（0.0% 闲置 CPU）。
+纯原生 macOS（Swift + Metal + SwiftUI）超轻量 3D / 2.5D 键鼠同步桌宠与 AI Agent 编程伴侣。零 Electron / 零 WebView，常驻内存约 31–38 MB（Apple Silicon 实测、无饰品），Retina 4× MSAA 渲染，打字与移鼠自适应 ProMotion 120 Hz，静置自动休眠至 0 FPS（0.0% 闲置 CPU）。
 
 [Download Latest macOS ARM64 Release (DMG / ZIP)](https://github.com/aa2246740/keypet/releases/latest)
 
@@ -55,7 +55,7 @@ See [LICENSE-ASSETS.md](LICENSE-ASSETS.md) for full original artist credits (Zip
 ## Features / 核心特性
 
 - ProMotion 120 Hz + 0 FPS sleep: runs at native display refresh rate while animating, typing, or tracking cursor movement, and pauses `CADisplayLink` to `0 FPS` `0.35s` after settling.
-- Ultra-low footprint: single-process native binary with Retina 4x MSAA, 3-slot explicit `FrameSlotPool`, Apple Silicon `.memoryless` tile depth buffer, and `.mappedIfSafe` zero-copy `.nwskel v2` (`NWH8`) ASTC 4x4 asset loading (`~31–34 MB phys_footprint`, `~0.12 ms` GPU frame time).
+- Ultra-low footprint: single-process native binary with Retina 4x MSAA, 3-slot explicit `FrameSlotPool`, Apple Silicon `.memoryless` tile depth buffer, and `.mappedIfSafe` zero-copy `.nwskel v2` (`NWH8`) ASTC 4x4 asset loading (`~31–34 MB` live `phys_footprint` on M1 Pro in the default 400×440 pt window with no props for `claude-chibi` / `deepseek-whalechan`; `34–38 MB` exit footprint and `0.12–0.19 ms` GPU frame time across all 4 bundled packs in 1,800-frame `630×660` offscreen `--bench` with no props).
 - 2.5D relief + 4-pose illustrated hands & 3D smooth-skinned arms: supports both full 3D rigged mascots and 2.5D relief anime characters with mutually exclusive `Rest` / `Press` / `Mouse` / `Open` sculpted hand cards, 2-Bone arm IK (`elbowPoleY` natural downward elbows), clamped wrist-to-desk alignment (`alignHandToDesk`), 68-key typing sync, and centered 3D mouse dome grip.
 - Corner-framed combo aura (LV.1–LV.3): GPU-instanced keycap popups, speed lines, purple aura flames, and outer-corner comic badges that keep the character's face 100% unobstructed.
 - Privacy first: processes only virtual keycodes and counts; never reads, stores, or uploads typed text, clipboard contents, or raw screen coordinates. Independent-thread 9-language password field guard automatically turns the character 180° away and closes its eyes.
@@ -124,7 +124,7 @@ See [docs/PACK_SPEC.md](docs/PACK_SPEC.md) for `.nwskel v2` (`NWH8`) / `.keypet`
 Required Notice: Copyright (c) 2026 aa2246740 / KeyPet Contributors (https://github.com/aa2246740/keypet)
 ```
 
-- **Source code**: licensed under [PolyForm Noncommercial License 1.0.0](LICENSE) (source-available, free for personal, learning, hobby, research, and non-commercial use). Any commercial use — including paid or ad-supported apps, Mac App Store / Steam distribution, enterprise commercial deployment, commercial streaming kits, hardware/software bundling, or white-label forks — **requires a separate written commercial license** from the author. See [NOTICE](NOTICE).
+- **Source code**: licensed under [PolyForm Noncommercial License 1.0.0](LICENSE) (source-available, free for personal, learning, hobby, research, and other non-commercial use, modification, and redistribution when preserving `LICENSE` and `Required Notice:`). Any commercial use — including paid, freemium, in-app-purchase, or ad-supported apps, commercial store distribution (e.g., paid or monetized Mac App Store / Steam listings), commercial enterprise deployment, commercial streaming kits, commercial hardware/software bundling, or commercial white-label forks — **requires a separate written commercial license** from the author. See [NOTICE](NOTICE).
 - **Commercial licensing scope / 商业授权范围与联系**：
   - Commercial authorization covers **only the KeyPet Swift + Metal engine source code and original assets**.
   - The three bundled community fan-art character packs (`claude-chibi`, `deepseek-whalechan`, `glm-fennec`) are `CC BY-NC-SA 4.0` non-commercial derivatives and are **excluded** from commercial sublicensing; commercial licensees must supply their own original or separately licensed `.keypet` packs.
