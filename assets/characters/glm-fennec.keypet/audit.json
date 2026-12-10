@@ -1,12 +1,12 @@
 {
-  "sourceGlb": "glm-fennec.glb",
+  "sourceGlb": "glm-fennec_v25d_hands.glb",
   "outputNwskel": "model.nwskel",
   "format": "NWH8-v2",
   "passed": true,
   "violations": [],
   "stats": {
-    "vertexCount": 10971,
-    "triCount": 16396,
+    "vertexCount": 10021,
+    "triCount": 13808,
     "indexBits": 16,
     "materialCount": 1,
     "materials": [
@@ -16,8 +16,8 @@
         "flags": 3
       }
     ],
-    "jointCount": 15,
-    "skeletonHashHex": "0x562bdea46e9ee901",
+    "jointCount": 23,
+    "skeletonHashHex": "0xb81e397a94e83307",
     "morphTargetCount": 6,
     "morphNames": [
       "MouthLaughWide",
@@ -40,7 +40,7 @@
       "ACT_Pout",
       "ACT_Cheer"
     ],
-    "totalAnimBytes": 29628,
+    "totalAnimBytes": 36332,
     "texWidth": 2048,
     "texHeight": 2048,
     "texMipLevels": 12,
@@ -55,11 +55,10 @@
     "boundsMax": [
       0.44,
       0.9843,
-      0.398
+      0.43
     ],
-    "fileBytes": 6309220,
-    "estimatedGpuResidentBytes": 6276168,
-    "texFormat": "astc_4x4_ldr"
+    "fileBytes": 6255948,
+    "estimatedGpuResidentBytes": 6215040
   },
   "budgets": {
     "maxTris": 40000,

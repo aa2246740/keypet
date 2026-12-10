@@ -199,11 +199,21 @@ enum RigValidator {
         if let bi = roles.bellyJiggle { torsoHeadJoints.insert(bi) }
         if let ni = roles.neck { torsoHeadJoints.insert(ni) }
         if let hi = headIdx { torsoHeadJoints.insert(hi) }
+        var handJointSetL = Set<Int>()
+        var handJointSetR = Set<Int>()
+        if let hl = roles.handL {
+            handJointSetL.insert(hl)
+            for (ji, j) in asset.joints.enumerated() where j.parentIndex == hl { handJointSetL.insert(ji) }
+        }
+        if let hr = roles.handR {
+            handJointSetR.insert(hr)
+            for (ji, j) in asset.joints.enumerated() where j.parentIndex == hr { handJointSetR.insert(ji) }
+        }
         var distalArmJoints = Set<Int>()
         if let ll = roles.lowerArmL { distalArmJoints.insert(ll) }
-        if let hl = roles.handL { distalArmJoints.insert(hl) }
+        distalArmJoints.formUnion(handJointSetL)
         if let lr = roles.lowerArmR { distalArmJoints.insert(lr) }
-        if let hr = roles.handR { distalArmJoints.insert(hr) }
+        distalArmJoints.formUnion(handJointSetR)
         var secJoints = Set<Int>(roles.tail)
         if let el = roles.earL { secJoints.insert(el) }
         if let er = roles.earR { secJoints.insert(er) }
@@ -297,8 +307,8 @@ enum RigValidator {
                 let pj = Int(asset.cpuPrimaryJoint[i])
                 if pj == roles.lowerArmL { foreVertsL.append(i) }
                 else if pj == roles.lowerArmR { foreVertsR.append(i) }
-                else if pj == roles.handL { handVertsL.append(i) }
-                else if pj == roles.handR { handVertsR.append(i) }
+                else if handJointSetL.contains(pj) { handVertsL.append(i) }
+                else if handJointSetR.contains(pj) { handVertsR.append(i) }
             }
         }
         // 为 3D 躯干+头闭合网格建立去重顶点缓存，加速 4 骨软蒙皮扫描
@@ -599,12 +609,23 @@ enum RigValidator {
                 }
                 let lipW = xform(trayM, SIMD3<Float>(m.padCenterX, padBotY, farEdgeZ))
                 let lipScreenY = projY(lipW) ?? 440.0
+                @inline(__always)
+                func isVisibleHandVert(_ vi: Int) -> Bool {
+                    let v = vPtr[vi]
+                    if v.w0 > 0 && !stage.isCollapsedHandPoseJoint(Int(v.j0)) { return true }
+                    if v.w1 > 0 && !stage.isCollapsedHandPoseJoint(Int(v.j1)) { return true }
+                    if v.w2 > 0 && !stage.isCollapsedHandPoseJoint(Int(v.j2)) { return true }
+                    if v.w3 > 0 && !stage.isCollapsedHandPoseJoint(Int(v.j3)) { return true }
+                    return false
+                }
                 for (sideName, hVerts) in [("L", handVertsL), ("R", handVertsR)] where !hVerts.isEmpty {
-                    let st = max(1, hVerts.count / 48)
+                    let activeVerts = hVerts.filter { isVisibleHandVert($0) }
+                    guard !activeVerts.isEmpty else { continue }
+                    let st = max(1, activeVerts.count / 48)
                     var underHits = 0
                     var maxBelowPx: Float = 0
-                    for k in stride(from: 0, to: hVerts.count, by: st) {
-                        let wp = xform(charM, evalSkinned(hVerts[k], skins, morphs))
+                    for k in stride(from: 0, to: activeVerts.count, by: st) {
+                        let wp = xform(charM, evalSkinned(activeVerts[k], skins, morphs))
                         let pl = xform(trayInv, wp)
                         let inPadX = abs(pl.x - m.padCenterX) <= m.padW * 0.52
                         if inPadX && pl.z >= kbNearEdgeZ - 0.015 && pl.y < padBotY - 0.010,

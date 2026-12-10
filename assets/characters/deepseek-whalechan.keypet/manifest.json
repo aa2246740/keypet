@@ -6,8 +6,8 @@
   "license": "CC-BY-NC-SA-4.0",
   "driver": "desk_typer",
   "modelFile": "model.nwskel",
-  "modelSha256": "e1e9b720ee395ed7acf9ae7123a0f1c989353939ab05128023066ffd15a741c0",
-  "skeletonHash": "0x562bdea46e9ee901",
+  "modelSha256": "1ef1b4acdb139d22d7ec434fab0d1b250559447d1e532744827670cd5bc598c9",
+  "skeletonHash": "0xb81e397a94e83307",
   "roleBones": {
     "hips": "Hips",
     "spine": "Spine",
