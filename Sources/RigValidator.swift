@@ -609,8 +609,17 @@ enum RigValidator {
                 }
                 let lipW = xform(trayM, SIMD3<Float>(m.padCenterX, padBotY, farEdgeZ))
                 let lipScreenY = projY(lipW) ?? 440.0
+                @inline(__always)
+                func isVisibleHandVert(_ vi: Int) -> Bool {
+                    let v = vPtr[vi]
+                    if v.w0 > 0 && !stage.isCollapsedHandPoseJoint(Int(v.j0)) { return true }
+                    if v.w1 > 0 && !stage.isCollapsedHandPoseJoint(Int(v.j1)) { return true }
+                    if v.w2 > 0 && !stage.isCollapsedHandPoseJoint(Int(v.j2)) { return true }
+                    if v.w3 > 0 && !stage.isCollapsedHandPoseJoint(Int(v.j3)) { return true }
+                    return false
+                }
                 for (sideName, hVerts) in [("L", handVertsL), ("R", handVertsR)] where !hVerts.isEmpty {
-                    let activeVerts = hVerts.filter { stage.evalLocalScale[Int(asset.cpuPrimaryJoint[$0])].x > 0.1 }
+                    let activeVerts = hVerts.filter { isVisibleHandVert($0) }
                     guard !activeVerts.isEmpty else { continue }
                     let st = max(1, activeVerts.count / 48)
                     var underHits = 0

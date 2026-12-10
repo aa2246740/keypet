@@ -84,9 +84,17 @@ final class CharacterStage {
         let open: Int?
         var hasAny: Bool { rest != nil || press != nil || mouse != nil || open != nil }
         var allIndices: [Int] { [rest, press, mouse, open].compactMap { $0 } }
+        func contains(_ idx: Int) -> Bool { idx == rest || idx == press || idx == mouse || idx == open }
     }
     private let handPosesL: HandPoseBoneSet
     private let handPosesR: HandPoseBoneSet
+    private(set) var activeHandPoseJointL: Int? = nil
+    private(set) var activeHandPoseJointR: Int? = nil
+    func isCollapsedHandPoseJoint(_ jointIdx: Int) -> Bool {
+        if handPosesL.contains(jointIdx) { return jointIdx != activeHandPoseJointL }
+        if handPosesR.contains(jointIdx) { return jointIdx != activeHandPoseJointR }
+        return false
+    }
     private var leftWristPitch: Float = 0
     private var rightWristPitch: Float = 0
 
@@ -1359,13 +1367,15 @@ final class CharacterStage {
         evalLocalRots[handIdx] = simd_slerp(evalLocalRots[handIdx], rel, clampf(weight, 0, 1))
     }
 
-    private func applyHandPoseSelection(_ set: HandPoseBoneSet, activeIdx: Int?) {
+    @discardableResult
+    private func applyHandPoseSelection(_ set: HandPoseBoneSet, activeIdx: Int?) -> Int? {
         let hidden = SIMD3<Float>(repeating: 1e-4)
         let shown = SIMD3<Float>(1, 1, 1)
         let chosen = activeIdx ?? set.rest ?? set.open ?? set.press ?? set.mouse
         for idx in set.allIndices {
             evalLocalScale[idx] = (idx == chosen) ? shown : hidden
         }
+        return chosen
     }
 
     private func recomputeWorldJoints() {
@@ -1599,7 +1609,7 @@ final class CharacterStage {
             } else {
                 activeL = handPosesL.rest ?? handPosesL.open
             }
-            applyHandPoseSelection(handPosesL, activeIdx: activeL)
+            activeHandPoseJointL = applyHandPoseSelection(handPosesL, activeIdx: activeL)
         }
         if handPosesR.hasAny {
             let activeR: Int?
@@ -1612,7 +1622,7 @@ final class CharacterStage {
             } else {
                 activeR = handPosesR.rest ?? handPosesR.open
             }
-            applyHandPoseSelection(handPosesR, activeIdx: activeR)
+            activeHandPoseJointR = applyHandPoseSelection(handPosesR, activeIdx: activeR)
         }
 
         // 表情 Morph 叠算（严格隐私闭眼静默）

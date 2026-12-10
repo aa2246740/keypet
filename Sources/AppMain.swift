@@ -1139,9 +1139,11 @@ struct KeyPetMain {
                 r.stage.clockProvider = { fakeNow }
                 r.stage.hardwareKeyDownChecker = { _ in false }
                 try check(r.stage.triggerOrganicAmbientMoment(now: fakeNow, lowPowerMode: false), "ambient moment should trigger")
+                try check(r.stage.oneShotActive, "ambient idle egg should activate oneShot")
                 try check(!r.stage.triggerOrganicAmbientMoment(now: fakeNow, lowPowerMode: true), "low power must block ambient")
                 // 0.12s 内按键立即打断并收敛回 0 FPS
                 r.stage.onKeyDown(keyCode: 0x03, isRepeat: false)
+                try check(!r.stage.oneShotActive, "key down must immediately interrupt autonomous ambient oneShot")
                 _ = r.stage.onKeyUp(keyCode: 0x03)
                 for f in 0..<720 { fakeNow += 1.0/120.0; r.stage.step(1.0/120.0, frameSlot: f % 3) }
                 try check(r.stage.isSettled(), "DeskTyper must settle to 0 FPS after typing")
