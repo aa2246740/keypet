@@ -6,7 +6,7 @@
   "license": "CC-BY-NC-SA-4.0",
   "driver": "desk_typer",
   "modelFile": "model.nwskel",
-  "modelSha256": "0561bfa511ed7afede08b9e4d568320c941b4f447ee32143606f8f16e8139eca",
+  "modelSha256": "1ef1b4acdb139d22d7ec434fab0d1b250559447d1e532744827670cd5bc598c9",
   "skeletonHash": "0xb81e397a94e83307",
   "roleBones": {
     "hips": "Hips",

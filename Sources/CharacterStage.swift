@@ -1035,7 +1035,7 @@ final class CharacterStage {
                 }
             }
             if keyHeld { return 0.11 }
-            if mousing { return 0.08 + clampf(clickPress, 0, 1) * 0.12 }
+            if mousing { return 0.13 + clampf(clickPress, 0, 1) * 0.14 }
             return 0.0
         }
         let mClick = max(deskRig.mousePressL, deskRig.mousePressR)
@@ -1327,12 +1327,12 @@ final class CharacterStage {
     private func mouseWristGoalWorld(isSnapshot: Bool) -> SIMD3<Float> {
         let trayM = deskRig.trayWorldMatrix(trayBlend: trayBlend)
         if manifest.posture.alignHandToDesk == true {
-            // 统一实机与快照目标：后退腕关节使掌心扣在鼠标穹顶、食中指落在左右键上，并保持 hl.y 严格高于 mouseDomeY
+            // 居中对齐鼠标穹顶与橙色滚轮：offsetX=+0.012 抵消手型左偏，使食/中指自然落在左右键上、掌心贴合穹顶且高于 mouseDomeY
             return deskRig.mousePalmWorldPos(
                 trayMatrix: trayM,
-                extraY: 0.011,
-                offsetX: -0.008,
-                offsetZ: manifest.posture.handTipOffsetZ
+                extraY: 0.006,
+                offsetX: 0.012,
+                offsetZ: manifest.posture.handTipOffsetZ * 0.84
             )
         }
         let extraY: Float = (!isSnapshot && isPlanarCutout) ? 0.032 : 0.008
@@ -1572,9 +1572,16 @@ final class CharacterStage {
             if manifest.posture.alignHandToDesk == true {
                 recomputeWorldJoints()
                 let mousingR = isMousingActive && rightAssignedKeyId == nil
-                // 静息态左右手沿前臂各微内偏 ~6°，抵消后使握鼠手掌正对鼠标 +Z 中缝、敲键手掌顺键列自然微摆正并随击键轻弹
+                // 静息态左右手顺键列微摆正；握鼠态沿外伸前臂保留约 10° 自然偏角并限制最大扭角（<=44°），避免腕口反拧脱节
                 alignHandWristToDesk(lowerIdx: lL, handIdx: hL, targetYawRad: 0.06, targetPitchRad: leftWristPitch, weight: armIKWeight * 0.58)
-                alignHandWristToDesk(lowerIdx: lR, handIdx: hR, targetYawRad: mousingR ? -0.11 : -0.06, targetPitchRad: rightWristPitch, weight: armIKWeight * (mousingR ? 0.90 : 0.58))
+                alignHandWristToDesk(
+                    lowerIdx: lR,
+                    handIdx: hR,
+                    targetYawRad: mousingR ? -0.18 : -0.06,
+                    targetPitchRad: rightWristPitch,
+                    weight: armIKWeight * (mousingR ? 0.72 : 0.58),
+                    maxAngleDeg: mousingR ? 44.0 : 62.0
+                )
                 recomputeWorldJoints()
             }
         }

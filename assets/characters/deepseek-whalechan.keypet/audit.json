@@ -5,8 +5,8 @@
   "passed": true,
   "violations": [],
   "stats": {
-    "vertexCount": 12782,
-    "triCount": 18068,
+    "vertexCount": 10472,
+    "triCount": 14136,
     "indexBits": 16,
     "materialCount": 1,
     "materials": [
@@ -55,10 +55,10 @@
     "boundsMax": [
       0.385,
       1.0031,
-      0.3322
+      0.3319
     ],
-    "fileBytes": 6414036,
-    "estimatedGpuResidentBytes": 6373128
+    "fileBytes": 6279564,
+    "estimatedGpuResidentBytes": 6238656
   },
   "budgets": {
     "maxTris": 40000,
