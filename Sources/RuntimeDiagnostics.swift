@@ -283,7 +283,18 @@ enum DemoRecorder {
             throw NSError(domain: "KeyPetDemo", code: 10, userInfo: [NSLocalizedDescriptionKey: "Failed to encode PNG \(url.path)"])
         }
         CGImageDestinationAddImage(dest, cg, nil)
-        CGImageDestinationFinalize(dest)
+        guard CGImageDestinationFinalize(dest) else {
+            throw NSError(domain: "KeyPetDemo", code: 11, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize PNG \(url.path)"])
+        }
+    }
+
+    private static func canonicalOutputPath(_ url: URL) -> String {
+        let std = url.standardizedFileURL
+        if FileManager.default.fileExists(atPath: std.path) {
+            return std.resolvingSymlinksInPath().path
+        }
+        return std.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(std.lastPathComponent).path
     }
 
     static func record(
@@ -538,6 +549,23 @@ enum DemoRecorder {
                 userInfo: [NSLocalizedDescriptionKey: "Unsupported output extension '.\(ext)' for --acting-showcase (expected .mp4, .mov, or .png)."]
             )
         }
+        if let gu = gridURL {
+            if wantVideo && canonicalOutputPath(gu) == canonicalOutputPath(outURL) {
+                throw NSError(
+                    domain: "KeyPetActing",
+                    code: 6,
+                    userInfo: [NSLocalizedDescriptionKey: "Video output and --grid cannot point to the same path: \(outURL.path)."]
+                )
+            }
+            let gExt = gu.pathExtension.lowercased()
+            guard gExt == "png" else {
+                throw NSError(
+                    domain: "KeyPetActing",
+                    code: 7,
+                    userInfo: [NSLocalizedDescriptionKey: "Unsupported --grid extension '.\(gExt)' (expected .png)."]
+                )
+            }
+        }
 
         let ffmpegPath: String?
         if wantVideo {
@@ -696,7 +724,7 @@ enum DemoRecorder {
             }
             var gridTargets: [URL] = []
             if wantPng { gridTargets.append(outURL) }
-            if let gu = gridURL, !gridTargets.contains(where: { $0.standardizedFileURL == gu.standardizedFileURL }) {
+            if let gu = gridURL, !gridTargets.contains(where: { canonicalOutputPath($0) == canonicalOutputPath(gu) }) {
                 gridTargets.append(gu)
             }
             for target in gridTargets {
