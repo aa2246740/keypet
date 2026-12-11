@@ -5,6 +5,7 @@ import AppKit
 final class StudioViewModel: ObservableObject {
     @Published var packs: [CharacterPackEntry] = []
     @Published var activePackId: String = ""
+    @Published var supportsSharedActing: Bool = false
     @Published var paletteIndex: Int = 0
     @Published var keyboardTheme: String = KeyboardCaseTheme.obsidianOrange.rawValue
     @Published var isCel: Bool = false
@@ -195,7 +196,7 @@ struct StudioPanelView: View {
                     }
                 }
             }
-            if vm.activePack?.manifest.posture.flatPaperShading == true {
+            if vm.supportsSharedActing {
                 Divider()
                 Text("通用 VTuber 演艺剧目").font(.subheadline.weight(.medium))
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {

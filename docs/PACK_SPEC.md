@@ -18,8 +18,8 @@
 
 ## 2. 驱动器、2.5D 四姿态手骨与语义动作槽
 
-- `desk_typer`：需在 `manifest.json -> roleBones` 中绑定双侧 `upperArm` / `lowerArm` / `hand`（以及可选 `hips`/`spine`/`chest`/`neck`/`head`/双腿），引擎自动提供 68 键 2-Bone 弯肘 IK、3D 小鼠标跟随、A/B1/B2 坐姿与离座状态机及 180° 隐私转身。
-- 可选 2.5D 四姿态原画手型子骨（向后兼容，无这 8 根骨时自动按常规手骨渲染）：在 `Hand_L` / `Hand_R` 下分别挂载 `HandPose_Rest_{L,R}`、`HandPose_Press_{L,R}`、`HandPose_Mouse_{L,R}`、`HandPose_Open_{L,R}`（共 8 根子骨，使标准 15 骨 2.5D 骨架扩展至 23 骨）。运行时引擎按当前状态（坐姿静息 `Rest`、敲键下按 `Press`、活跃握鼠 `Mouse`、站立/欢呼/隐私 `Open`）互斥切换对应子骨局部缩放（`1.0` vs `1e-4`），配合袖口内肤色腕桥实现零额外显存（复用 2048² 图集右下空闲区）的 2.5D 浮雕原画手。
+- `desk_typer`：需在 `manifest.json -> roleBones` 中绑定双侧 `upperArm` / `lowerArm` / `hand`（以及可选 `hips`/`spine`/`chest`/`neck`/`head`/双腿），引擎自动提供 68 键 2-Bone 弯肘 IK、3D 小鼠标跟随、A/B1/B2 坐姿与离座状态机及隐私遮挡保护（3D 角色执行 180° 背身转体；带 `flatPaperShading` 与双臂 IK 的 2.5D 平面剪纸角色执行双手上举捂眼并启用通用 10 组 VTuber 演艺剧目）。
+- 可选 2.5D 四姿态原画手型子骨（向后兼容，无这 8 根骨时自动按常规手骨渲染）：在 `Hand_L` / `Hand_R` 下分别挂载 `HandPose_Rest_{L,R}`、`HandPose_Press_{L,R}`、`HandPose_Mouse_{L,R}`、`HandPose_Open_{L,R}`（共 8 根子骨，使标准 15 骨 2.5D 骨架扩展至 23 骨）。运行时引擎按当前状态（坐姿静息与 2.5D 双手捂眼隐私 `Rest`、敲键下按 `Press`、活跃握鼠 `Mouse`、站立/欢呼/常规隐私 `Open`，以及通用演艺剧目按剧本指定姿态）互斥切换对应子骨局部缩放（`1.0` vs `1e-4`），配合袖口内肤色腕桥实现零额外显存（复用 2048² 图集右下空闲区）的 2.5D 浮雕原画手。
 - `ambient`：无需肢体 IK，适配无臂、悬浮、球形或非人形定制角色，按键驱动软体弹跳/倾斜及语义动画片段。
 - 眼部模式：`bone`（推荐，独立 `Eye_L`/`Eye_R` 驱动高光黑瞳子网格，侧视视差真实）、`uv_legacy`（兼容单贴图圆形眼 UV 岛）、`none`。
 - 可选 `posture` IK 调优字段（均向后兼容，缺省 `nil` 时沿用旧逻辑）：

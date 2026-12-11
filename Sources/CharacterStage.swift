@@ -531,7 +531,9 @@ final class CharacterStage {
                 case .error:
                     triggerActingRoutine(.shockRecoil, autonomous: true)
                 case .working, .idle:
-                    if actingRoutineAutonomous { cancelActingRoutine() }
+                    if actingRoutineAutonomous && (activeActingRoutine == .chinThink || activeActingRoutine == .boredDrum) {
+                        cancelActingRoutine()
+                    }
                 }
             } else if next == .success, let c = resolveSlotClip(manifest.actionSlots.celebrate) ?? resolveSlotClip(manifest.actionSlots.jump) {
                 playOneShot(clip: c, maxDuration: 1.6, standing: manifest.driver == .deskTyper, autonomous: true)
@@ -712,7 +714,8 @@ final class CharacterStage {
                 pokeCycleIndex &+= 1
                 triggerActingRoutine(r, autonomous: false)
             } else if !pool.isEmpty {
-                let clip = pool[pokeCycleIndex % pool.count]
+                let clipIdx = usesHandCoverPrivacy ? (pokeCycleIndex / 2) : pokeCycleIndex
+                let clip = pool[clipIdx % pool.count]
                 pokeCycleIndex &+= 1
                 playOneShot(clip: clip, maxDuration: 1.9, standing: false, seatedOverlay: manifest.driver == .deskTyper, autonomous: false)
             }

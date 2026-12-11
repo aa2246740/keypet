@@ -428,6 +428,8 @@ final class KeyPetAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             settings.paletteIndex = 0
             settings.save()
             renderer.stage.onStopWindowMotionForPrivacy = { [weak self] in self?.throwActive = false }
+            studioVM?.activePackId = target.id
+            studioVM?.supportsSharedActing = renderer.stage.usesHandCoverPrivacy
             studioVM?.paletteIndex = 0
             studioVM?.loadCalibration(from: renderer.stage.manifest)
             studioVM?.statusMessage = "已热切换至 \(target.displayName)（\(renderer.stage.asset.joints.count) 骨 / \(renderer.stage.asset.indexCount/3) 面）"
@@ -645,11 +647,14 @@ final class KeyPetAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     // 惰性打开原生 SwiftUI 工坊与实时标定面板
     @objc private func onOpenStudioPanel() {
         if let w = studioWindow {
+            studioVM?.activePackId = settings.activePackId
+            studioVM?.supportsSharedActing = renderer.stage.usesHandCoverPrivacy
             w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return
         }
         let vm = StudioViewModel()
         vm.packs = discoveredPacks
         vm.activePackId = settings.activePackId
+        vm.supportsSharedActing = renderer.stage.usesHandCoverPrivacy
         vm.paletteIndex = settings.paletteIndex
         vm.keyboardTheme = settings.keyboardTheme
         vm.isCel = settings.isCel
@@ -1170,11 +1175,11 @@ struct KeyPetMain {
                 r.stage.clockProvider = { fakeNow }
                 r.stage.hardwareKeyDownChecker = { _ in false }
                 try check(r.stage.triggerOrganicAmbientMoment(now: fakeNow, lowPowerMode: false), "ambient moment should trigger")
-                try check(r.stage.oneShotActive, "ambient idle egg should activate oneShot")
+                try check(r.stage.oneShotActive || r.stage.activeActingRoutine != nil, "ambient idle egg should activate oneShot or shared acting routine")
                 try check(!r.stage.triggerOrganicAmbientMoment(now: fakeNow, lowPowerMode: true), "low power must block ambient")
                 // 0.12s 内按键立即打断并收敛回 0 FPS
                 r.stage.onKeyDown(keyCode: 0x03, isRepeat: false)
-                try check(!r.stage.oneShotActive, "key down must immediately interrupt autonomous ambient oneShot")
+                try check(!r.stage.oneShotActive && r.stage.activeActingRoutine == nil, "key down must immediately interrupt autonomous ambient moment")
                 _ = r.stage.onKeyUp(keyCode: 0x03)
                 for f in 0..<720 { fakeNow += 1.0/120.0; r.stage.step(1.0/120.0, frameSlot: f % 3) }
                 try check(r.stage.isSettled(), "DeskTyper must settle to 0 FPS after typing")
@@ -1273,6 +1278,27 @@ struct KeyPetMain {
                 r.stage.triggerActingRoutine(.shockRecoil, autonomous: false)
                 for f in 0..<480 { fakeNow += 1.0/120.0; r.stage.step(1.0/120.0, frameSlot: f % 3) }
                 try check(r.stage.activeActingRoutine == nil && r.stage.isSettled(), "manual acting routine must finish and settle to 0 FPS")
+                // 校验戳肚皮交替轮播全部烘焙槽与共享剧目（避免偶数索引漏播第 2 个烘焙动作）
+                var seenPokeClips = Set<String>()
+                var seenPokeRoutines = Set<VTuberRoutineId>()
+                for _ in 0..<4 {
+                    r.stage.onBellyPoke()
+                    if let rt = r.stage.activeActingRoutine { seenPokeRoutines.insert(rt) }
+                    else if r.stage.oneShotActive { seenPokeClips.insert(r.stage.currentClipName) }
+                }
+                try check(seenPokeClips.count >= 2 && seenPokeRoutines.count >= 2, "poke must cycle both baked clips and shared routines")
+                r.stage.cancelActingRoutine()
+                // 校验 agent.sock 庆祝/报错剧目不被紧随其后的 idle 截断，持续思考态在切回 working 时立即解除
+                r.stage.applyAgentVisualState(.done)
+                let doneRoutine = r.stage.activeActingRoutine
+                try check(doneRoutine == .doublePeace || doneRoutine == .hypeFistPump, "agent done must trigger celebration routine")
+                r.stage.applyAgentVisualState(.idle)
+                try check(r.stage.activeActingRoutine == doneRoutine, "agent idle must not cut off done celebration")
+                r.stage.applyAgentVisualState(.thinking)
+                try check(r.stage.activeActingRoutine == .chinThink, "agent thinking must trigger chinThink")
+                r.stage.applyAgentVisualState(.working)
+                try check(r.stage.activeActingRoutine == nil, "agent working must clear chinThink")
+                r.stage.applyAgentVisualState(.idle)
             }),
             ("pixel_hit_union_and_bgra_render", {
                 let glm = try loadPackEntry(at: glmUrl.path)

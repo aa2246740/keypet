@@ -520,6 +520,39 @@ enum DemoRecorder {
         panelHeight: Int = 484
     ) throws -> DemoRecordReport {
         let stage = renderer.stage
+        guard stage.usesHandCoverPrivacy else {
+            throw NSError(
+                domain: "KeyPetActing",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Pack '\(stage.manifest.id)' does not support shared 2.5D VTuber acting routines (requires flatPaperShading + arm IK)."]
+            )
+        }
+
+        let ext = outURL.pathExtension.lowercased()
+        let wantVideo = (ext == "mp4" || ext == "mov")
+        let wantPng = (ext == "png")
+        guard wantVideo || wantPng else {
+            throw NSError(
+                domain: "KeyPetActing",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "Unsupported output extension '.\(ext)' for --acting-showcase (expected .mp4, .mov, or .png)."]
+            )
+        }
+
+        let ffmpegPath: String?
+        if wantVideo {
+            guard let ff = findFfmpeg() else {
+                throw NSError(
+                    domain: "KeyPetActing",
+                    code: 5,
+                    userInfo: [NSLocalizedDescriptionKey: "ffmpeg not found in PATH; pass a .png output path or install ffmpeg to encode .\(ext)."]
+                )
+            }
+            ffmpegPath = ff
+        } else {
+            ffmpegPath = nil
+        }
+
         let pw = (panelWidth / 2) * 2
         let ph = (panelHeight / 2) * 2
         let headerH = 26
@@ -533,14 +566,13 @@ enum DemoRecorder {
         let perClipSec: Float = 1.65
         let framesPerClip = max(12, Int(round(perClipSec * Float(fps))))
         let totalFrames = routines.count * framesPerClip
+        let needGrid = wantPng || (gridURL != nil)
 
-        let wantVideo = outURL.pathExtension.lowercased() == "mp4" || outURL.pathExtension.lowercased() == "mov"
-        let ffmpegPath = wantVideo ? findFfmpeg() : nil
         var proc: Process? = nil
         var stdinPipe: Pipe? = nil
 
         if let ff = ffmpegPath {
-            try? FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let p = Process()
             p.executableURL = URL(fileURLWithPath: ff)
             p.arguments = [
@@ -571,41 +603,46 @@ enum DemoRecorder {
 
         var gridTiles: [[UInt8]] = []
         let singleOutH = ph + headerH
-        for (ri, routine) in routines.enumerated() {
-            let dur = routine.duration
-            for k in 0..<framesPerClip {
-                let frac = Float(k) / Float(max(1, framesPerClip - 1))
-                let t = frac * dur
-                stage.applyActingSnapshot(routine: routine, atTime: t, seated: true, frameSlot: 0)
-                guard let frameBgra = renderer.renderOffscreenBGRA(
-                    width: pw, height: ph,
-                    bg: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0),
-                    includeHud: false
-                ) else {
-                    throw NSError(domain: "KeyPetActing", code: 2, userInfo: [NSLocalizedDescriptionKey: "Render failed at \(routine.rawValue)"])
-                }
-                compositePremulBGRA(src: frameBgra, w: pw, h: ph, lightBg: lightBg, darkBg: darkBg, into: &splitBuf, headerH: headerH)
-                let globalP = Float(ri * framesPerClip + k) / Float(max(1, totalFrames - 1))
-                let leftHdr = "\(stage.manifest.id) | \(ri + 1)/\(routines.count) \(routine.shortLabel)"
-                let rightHdr = String(format: "DARK BG | t=%.2fs | halo=%.1f%%", t, haloPct)
-                stampHeaderBGRA(into: &splitBuf, outW: outW, headerH: headerH, leftLabel: leftHdr, rightLabel: rightHdr, progress: globalP)
-                if let pipe = stdinPipe {
-                    try splitBuf.withUnsafeBytes { raw in
-                        if let base = raw.baseAddress {
-                            try pipe.fileHandleForWriting.write(contentsOf: UnsafeRawBufferPointer(start: base, count: raw.count))
+        do {
+            for (ri, routine) in routines.enumerated() {
+                if wantVideo {
+                    let dur = routine.duration
+                    for k in 0..<framesPerClip {
+                        let frac = Float(k) / Float(max(1, framesPerClip - 1))
+                        let t = frac * dur
+                        stage.applyActingSnapshot(routine: routine, atTime: t, seated: true, frameSlot: 0)
+                        guard let frameBgra = renderer.renderOffscreenBGRA(
+                            width: pw, height: ph,
+                            bg: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0),
+                            includeHud: false
+                        ) else {
+                            throw NSError(domain: "KeyPetActing", code: 2, userInfo: [NSLocalizedDescriptionKey: "Render failed at \(routine.rawValue)"])
+                        }
+                        compositePremulBGRA(src: frameBgra, w: pw, h: ph, lightBg: lightBg, darkBg: darkBg, into: &splitBuf, headerH: headerH)
+                        let globalP = Float(ri * framesPerClip + k) / Float(max(1, totalFrames - 1))
+                        let leftHdr = "\(stage.manifest.id) | \(ri + 1)/\(routines.count) \(routine.shortLabel)"
+                        let rightHdr = String(format: "DARK BG | t=%.2fs | halo=%.1f%%", t, haloPct)
+                        stampHeaderBGRA(into: &splitBuf, outW: outW, headerH: headerH, leftLabel: leftHdr, rightLabel: rightHdr, progress: globalP)
+                        if let pipe = stdinPipe {
+                            try splitBuf.withUnsafeBytes { raw in
+                                if let base = raw.baseAddress {
+                                    try pipe.fileHandleForWriting.write(contentsOf: UnsafeRawBufferPointer(start: base, count: raw.count))
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            // 单独抓取高潮帧用于 2x5 高清静态拼图
-            if gridURL != nil {
-                stage.applyActingSnapshot(routine: routine, atTime: routine.showcaseTime, seated: true, frameSlot: 0)
-                if let peakBgra = renderer.renderOffscreenBGRA(
-                    width: pw, height: ph,
-                    bg: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0),
-                    includeHud: false
-                ) {
+                // 单独抓取高潮帧用于 2x5 高清静态拼图
+                if needGrid {
+                    stage.applyActingSnapshot(routine: routine, atTime: routine.showcaseTime, seated: true, frameSlot: 0)
+                    guard let peakBgra = renderer.renderOffscreenBGRA(
+                        width: pw, height: ph,
+                        bg: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0),
+                        includeHud: false
+                    ) else {
+                        throw NSError(domain: "KeyPetActing", code: 2, userInfo: [NSLocalizedDescriptionKey: "Grid peak render failed at \(routine.rawValue)"])
+                    }
                     var tile = [UInt8](repeating: 255, count: pw * singleOutH * 4)
                     for y in 0..<ph {
                         for x in 0..<pw {
@@ -623,18 +660,26 @@ enum DemoRecorder {
                     gridTiles.append(tile)
                 }
             }
+        } catch {
+            if let pipe = stdinPipe { try? pipe.fileHandleForWriting.close() }
+            if let p = proc, p.isRunning { p.terminate(); p.waitUntilExit() }
+            stage.applyPoseSnapshot(seated: true, privacy: false)
+            throw error
         }
 
         if let pipe = stdinPipe, let p = proc {
             try? pipe.fileHandleForWriting.close()
             p.waitUntilExit()
             guard p.terminationStatus == 0 else {
+                stage.applyPoseSnapshot(seated: true, privacy: false)
                 throw NSError(domain: "KeyPetActing", code: 3, userInfo: [NSLocalizedDescriptionKey: "ffmpeg exited with \(p.terminationStatus)"])
             }
         }
 
         var actualGrid: String? = nil
-        if let gu = gridURL, !gridTiles.isEmpty {
+        var reportW = outW
+        var reportH = outH
+        if needGrid {
             let cols = 5
             let rows = (gridTiles.count + cols - 1) / cols
             let gw = pw * cols
@@ -649,21 +694,32 @@ enum DemoRecorder {
                     grid.replaceSubrange(dOff..<(dOff + pw * 4), with: tile[sOff..<(sOff + pw * 4)])
                 }
             }
-            try? FileManager.default.createDirectory(at: gu.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try writeBGRAPng(grid, width: gw, height: gh, to: gu)
-            actualGrid = gu.path
+            var gridTargets: [URL] = []
+            if wantPng { gridTargets.append(outURL) }
+            if let gu = gridURL, !gridTargets.contains(where: { $0.standardizedFileURL == gu.standardizedFileURL }) {
+                gridTargets.append(gu)
+            }
+            for target in gridTargets {
+                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try writeBGRAPng(grid, width: gw, height: gh, to: target)
+            }
+            actualGrid = gridURL?.path ?? (wantPng ? outURL.path : nil)
+            if !wantVideo {
+                reportW = gw
+                reportH = gh
+            }
         }
 
         stage.applyPoseSnapshot(seated: true, privacy: false)
         return DemoRecordReport(
             packId: stage.manifest.id,
-            frames: totalFrames,
+            frames: wantVideo ? totalFrames : gridTiles.count,
             fps: fps,
-            width: outW,
-            height: outH,
+            width: reportW,
+            height: reportH,
             darkHaloPct: haloPct,
             usedFfmpeg: ffmpegPath != nil,
-            outPath: ffmpegPath != nil ? outURL.path : (actualGrid ?? outURL.path),
+            outPath: outURL.path,
             stripPath: actualGrid
         )
     }
