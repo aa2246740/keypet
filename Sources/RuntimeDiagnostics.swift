@@ -349,8 +349,22 @@ enum DemoRecorder {
         return stA.st_dev == stB.st_dev && stA.st_ino == stB.st_ino
     }
 
+    private static func filenamesEquivalentFallback(_ nameA: String, _ nameB: String, existingDir: String) -> Bool {
+        let dirURL = URL(fileURLWithPath: existingDir)
+        let caseSensitive = (try? dirURL.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) ?? true
+        let a = NSMutableString(string: nameA)
+        let b = NSMutableString(string: nameB)
+        if !caseSensitive {
+            CFStringFold(a, .compareCaseInsensitive, nil)
+            CFStringFold(b, .compareCaseInsensitive, nil)
+        }
+        CFStringNormalize(a, .D)
+        CFStringNormalize(b, .D)
+        return a == b
+    }
+
     /// 在已有目录内建立 0700 私有临时目录探测挂载卷的内核文件名等价规则（如 APFS σ/ς、NFC/NFD），
-    /// 全程不触碰最终用户输出路径、不预建用户目录，杜绝跨进程重命名竞态与目录残留。
+    /// 全程不触碰最终用户输出路径、不预建用户目录；若目录 ACL 禁建子目录导致探测不可用，则按卷大小写属性回退至 CoreFoundation Unicode 折叠比较。
     private static func filenamesCollideOnMount(nameA: String, nameB: String, existingDir: String) -> Bool {
         if nameA == nameB { return true }
         let tmplPath = URL(fileURLWithPath: existingDir).appendingPathComponent(".kp-probe-XXXXXX").path
@@ -359,13 +373,17 @@ enum DemoRecorder {
             guard let base = buf.baseAddress, mkdtemp(base) != nil else { return nil }
             return String(cString: base)
         }
-        guard let probeDir = created else { return false }
+        guard let probeDir = created else {
+            return filenamesEquivalentFallback(nameA, nameB, existingDir: existingDir)
+        }
         defer { _ = rmdir(probeDir) }
 
         let pA = URL(fileURLWithPath: probeDir).appendingPathComponent(nameA).path
         let pB = URL(fileURLWithPath: probeDir).appendingPathComponent(nameB).path
         let fd = open(pA, O_CREAT | O_EXCL | O_WRONLY, 0o600)
-        guard fd >= 0 else { return false }
+        guard fd >= 0 else {
+            return filenamesEquivalentFallback(nameA, nameB, existingDir: existingDir)
+        }
         close(fd)
         defer { _ = unlink(pA) }
         return sameExistingInode(pA, pB)
