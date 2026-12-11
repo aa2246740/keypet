@@ -288,7 +288,7 @@ enum DemoRecorder {
         }
     }
 
-    private static func canonicalOutputPath(_ url: URL) -> String {
+    private static func canonicalOutputPath(_ url: URL) throws -> String {
         var remaining = url.standardizedFileURL.path.split(separator: "/").map(String.init)
         var current = URL(fileURLWithPath: "/")
         var hops = 0
@@ -300,8 +300,15 @@ enum DemoRecorder {
                 continue
             }
             let next = current.appendingPathComponent(comp)
-            if hops < 40, let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: next.path) {
+            if let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: next.path) {
                 hops += 1
+                guard hops <= 40 else {
+                    throw NSError(
+                        domain: "KeyPetActing",
+                        code: 8,
+                        userInfo: [NSLocalizedDescriptionKey: "Too many levels of symbolic links while resolving '\(url.path)'."]
+                    )
+                }
                 let destComps = dest.split(separator: "/").map(String.init)
                 if dest.hasPrefix("/") {
                     current = URL(fileURLWithPath: "/")
@@ -316,30 +323,55 @@ enum DemoRecorder {
         return current.standardizedFileURL.path
     }
 
-    private static func isCaseSensitiveVolume(for path: String) -> Bool {
-        var u = URL(fileURLWithPath: path)
-        while u.path != "/" && !FileManager.default.fileExists(atPath: u.path) {
-            u.deleteLastPathComponent()
-        }
-        return (try? u.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) ?? true
+    private static func sameExistingInode(_ pathA: String, _ pathB: String) -> Bool {
+        var stA = stat()
+        var stB = stat()
+        guard stat(pathA, &stA) == 0, stat(pathB, &stB) == 0 else { return false }
+        return stA.st_dev == stB.st_dev && stA.st_ino == stB.st_ino
     }
 
-    private static func pathsReferToSameFile(_ a: URL, _ b: URL) -> Bool {
-        let pa = canonicalOutputPath(a)
-        let pb = canonicalOutputPath(b)
-        if pa == pb { return true }
-        if !isCaseSensitiveVolume(for: pa) && !isCaseSensitiveVolume(for: pb),
-           pa.lowercased() == pb.lowercased() {
-            return true
-        }
-        if let attrA = try? FileManager.default.attributesOfItem(atPath: pa),
-           let attrB = try? FileManager.default.attributesOfItem(atPath: pb),
-           let devA = attrA[.systemNumber] as? NSNumber,
-           let devB = attrB[.systemNumber] as? NSNumber,
-           let inoA = attrA[.systemFileNumber] as? NSNumber,
-           let inoB = attrB[.systemFileNumber] as? NSNumber,
-           devA == devB && inoA == inoB {
-            return true
+    /// 让目标文件系统内核直接裁决两个输出路径是否指向同一文件：
+    /// 覆盖已有文件、硬链接、悬空/链式符号链接及 APFS/HFS+ 的全部 Unicode 大小写折叠与规范化（如 σ/ς、NFC/NFD）。
+    private static func pathsCollideOnFilesystem(_ a: URL, _ b: URL) throws -> Bool {
+        if sameExistingInode(a.path, b.path) { return true }
+        let ca = try canonicalOutputPath(a)
+        let cb = try canonicalOutputPath(b)
+        if ca == cb { return true }
+
+        var stProbe = stat()
+        if stat(ca, &stProbe) != 0 {
+            let parentURL = URL(fileURLWithPath: ca).deletingLastPathComponent()
+            var createdDirs: [URL] = []
+            var walk = parentURL
+            var toCreate: [URL] = []
+            while walk.path != "/" && !FileManager.default.fileExists(atPath: walk.path) {
+                toCreate.append(walk)
+                walk.deleteLastPathComponent()
+            }
+            for d in toCreate.reversed() {
+                try FileManager.default.createDirectory(at: d, withIntermediateDirectories: false)
+                createdDirs.append(d)
+            }
+            defer {
+                for d in createdDirs.reversed() {
+                    _ = rmdir(d.path)
+                }
+            }
+            let fd = open(ca, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+            if fd >= 0 {
+                close(fd)
+                defer { _ = unlink(ca) }
+                if sameExistingInode(a.path, b.path) || sameExistingInode(ca, cb) { return true }
+            } else if errno == EEXIST {
+                if sameExistingInode(a.path, b.path) || sameExistingInode(ca, cb) { return true }
+            } else {
+                let msg = String(cString: strerror(errno))
+                throw NSError(
+                    domain: "KeyPetActing",
+                    code: 8,
+                    userInfo: [NSLocalizedDescriptionKey: "Cannot write output path '\(a.path)': \(msg)."]
+                )
+            }
         }
         return false
     }
@@ -597,7 +629,7 @@ enum DemoRecorder {
             )
         }
         if let gu = gridURL {
-            if wantVideo && pathsReferToSameFile(gu, outURL) {
+            if wantVideo, try pathsCollideOnFilesystem(outURL, gu) {
                 throw NSError(
                     domain: "KeyPetActing",
                     code: 6,
@@ -771,12 +803,23 @@ enum DemoRecorder {
             }
             var gridTargets: [URL] = []
             if wantPng { gridTargets.append(outURL) }
-            if let gu = gridURL, !gridTargets.contains(where: { pathsReferToSameFile($0, gu) }) {
+            if let gu = gridURL {
+                if wantVideo && sameExistingInode(outURL.path, gu.path) {
+                    stage.applyPoseSnapshot(seated: true, privacy: false)
+                    throw NSError(
+                        domain: "KeyPetActing",
+                        code: 6,
+                        userInfo: [NSLocalizedDescriptionKey: "Video output and --grid resolved to the same file: \(outURL.path)."]
+                    )
+                }
                 gridTargets.append(gu)
             }
+            var writtenPaths: [String] = []
             for target in gridTargets {
+                if writtenPaths.contains(where: { sameExistingInode($0, target.path) }) { continue }
                 try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try writeBGRAPng(grid, width: gw, height: gh, to: target)
+                writtenPaths.append(target.path)
             }
             actualGrid = gridURL?.path ?? (wantPng ? outURL.path : nil)
             if !wantVideo {
