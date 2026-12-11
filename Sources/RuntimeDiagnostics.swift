@@ -289,12 +289,59 @@ enum DemoRecorder {
     }
 
     private static func canonicalOutputPath(_ url: URL) -> String {
-        let std = url.standardizedFileURL
-        if FileManager.default.fileExists(atPath: std.path) {
-            return std.resolvingSymlinksInPath().path
+        var remaining = url.standardizedFileURL.path.split(separator: "/").map(String.init)
+        var current = URL(fileURLWithPath: "/")
+        var hops = 0
+        while !remaining.isEmpty {
+            let comp = remaining.removeFirst()
+            if comp == "." || comp.isEmpty { continue }
+            if comp == ".." {
+                current.deleteLastPathComponent()
+                continue
+            }
+            let next = current.appendingPathComponent(comp)
+            if hops < 40, let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: next.path) {
+                hops += 1
+                let destComps = dest.split(separator: "/").map(String.init)
+                if dest.hasPrefix("/") {
+                    current = URL(fileURLWithPath: "/")
+                    remaining = destComps + remaining
+                } else {
+                    remaining = destComps + remaining
+                }
+            } else {
+                current = next
+            }
         }
-        return std.deletingLastPathComponent().resolvingSymlinksInPath()
-            .appendingPathComponent(std.lastPathComponent).path
+        return current.standardizedFileURL.path
+    }
+
+    private static func isCaseSensitiveVolume(for path: String) -> Bool {
+        var u = URL(fileURLWithPath: path)
+        while u.path != "/" && !FileManager.default.fileExists(atPath: u.path) {
+            u.deleteLastPathComponent()
+        }
+        return (try? u.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) ?? true
+    }
+
+    private static func pathsReferToSameFile(_ a: URL, _ b: URL) -> Bool {
+        let pa = canonicalOutputPath(a)
+        let pb = canonicalOutputPath(b)
+        if pa == pb { return true }
+        if !isCaseSensitiveVolume(for: pa) && !isCaseSensitiveVolume(for: pb),
+           pa.lowercased() == pb.lowercased() {
+            return true
+        }
+        if let attrA = try? FileManager.default.attributesOfItem(atPath: pa),
+           let attrB = try? FileManager.default.attributesOfItem(atPath: pb),
+           let devA = attrA[.systemNumber] as? NSNumber,
+           let devB = attrB[.systemNumber] as? NSNumber,
+           let inoA = attrA[.systemFileNumber] as? NSNumber,
+           let inoB = attrB[.systemFileNumber] as? NSNumber,
+           devA == devB && inoA == inoB {
+            return true
+        }
+        return false
     }
 
     static func record(
@@ -550,7 +597,7 @@ enum DemoRecorder {
             )
         }
         if let gu = gridURL {
-            if wantVideo && canonicalOutputPath(gu) == canonicalOutputPath(outURL) {
+            if wantVideo && pathsReferToSameFile(gu, outURL) {
                 throw NSError(
                     domain: "KeyPetActing",
                     code: 6,
@@ -724,7 +771,7 @@ enum DemoRecorder {
             }
             var gridTargets: [URL] = []
             if wantPng { gridTargets.append(outURL) }
-            if let gu = gridURL, !gridTargets.contains(where: { canonicalOutputPath($0) == canonicalOutputPath(gu) }) {
+            if let gu = gridURL, !gridTargets.contains(where: { pathsReferToSameFile($0, gu) }) {
                 gridTargets.append(gu)
             }
             for target in gridTargets {

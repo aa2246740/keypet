@@ -1299,6 +1299,20 @@ struct KeyPetMain {
                 r.stage.applyAgentVisualState(.working)
                 try check(r.stage.activeActingRoutine == nil, "agent working must clear chinThink")
                 r.stage.applyAgentVisualState(.idle)
+                // 校验 --acting-showcase 在悬空符号链接指向同一目标时提前拒写（防止网格 PNG 覆盖刚生成的 MP4）
+                let symTmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("kp_act_sym_\(getpid())", isDirectory: true)
+                defer { try? FileManager.default.removeItem(at: symTmp) }
+                try FileManager.default.createDirectory(at: symTmp, withIntermediateDirectories: true)
+                let danglingMp4 = symTmp.appendingPathComponent("out.mp4")
+                let targetGrid = symTmp.appendingPathComponent("grid.png")
+                try FileManager.default.createSymbolicLink(atPath: danglingMp4.path, withDestinationPath: "grid.png")
+                var symRejected = false
+                do {
+                    _ = try DemoRecorder.recordActingShowcase(renderer: r, to: danglingMp4, gridURL: targetGrid, fps: 10, panelWidth: 120, panelHeight: 132)
+                } catch let err as NSError where err.domain == "KeyPetActing" && err.code == 6 {
+                    symRejected = true
+                }
+                try check(symRejected && !FileManager.default.fileExists(atPath: targetGrid.path), "dangling symlink out.mp4 -> grid.png must be rejected before writing")
             }),
             ("pixel_hit_union_and_bgra_render", {
                 let glm = try loadPackEntry(at: glmUrl.path)
