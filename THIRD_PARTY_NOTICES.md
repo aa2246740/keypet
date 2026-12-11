@@ -34,4 +34,4 @@ SOFTWARE.
 
 ## 2. Bundled Character Packs (CC BY-NC-SA 4.0)
 
-The bundled `.keypet` character packs (`claude-chibi`, `deepseek-whalechan`, `glm-fennec`, `naiwa-v7-classic`) under `assets/characters/` are non-commercial derivative assets distributed under **CC BY-NC-SA 4.0**. See `LICENSE-ASSETS.md` for full per-character author attribution, non-affiliation disclaimer, and takedown notice.
+The bundled `.keypet` character packs (`claude-chibi`, `deepseek-whalechan`, `gemini-starcat`, `glm-fennec`, `naiwa-v7-classic`) under `assets/characters/` are non-commercial derivative assets distributed under **CC BY-NC-SA 4.0**. See `LICENSE-ASSETS.md` for full per-character author attribution, non-affiliation disclaimer, and takedown notice.

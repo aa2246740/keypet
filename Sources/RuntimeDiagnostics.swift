@@ -283,7 +283,142 @@ enum DemoRecorder {
             throw NSError(domain: "KeyPetDemo", code: 10, userInfo: [NSLocalizedDescriptionKey: "Failed to encode PNG \(url.path)"])
         }
         CGImageDestinationAddImage(dest, cg, nil)
-        CGImageDestinationFinalize(dest)
+        guard CGImageDestinationFinalize(dest) else {
+            throw NSError(domain: "KeyPetDemo", code: 11, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize PNG \(url.path)"])
+        }
+    }
+
+    private static func canonicalOutputPath(_ url: URL) throws -> String {
+        var remaining = url.standardizedFileURL.path.split(separator: "/").map(String.init)
+        var current = URL(fileURLWithPath: "/")
+        var hops = 0
+        while !remaining.isEmpty {
+            let comp = remaining.removeFirst()
+            if comp == "." || comp.isEmpty { continue }
+            if comp == ".." {
+                current.deleteLastPathComponent()
+                continue
+            }
+            let next = current.appendingPathComponent(comp)
+            if let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: next.path) {
+                hops += 1
+                guard hops <= 40 else {
+                    throw NSError(
+                        domain: "KeyPetActing",
+                        code: 8,
+                        userInfo: [NSLocalizedDescriptionKey: "Too many levels of symbolic links while resolving '\(url.path)'."]
+                    )
+                }
+                let destComps = dest.split(separator: "/").map(String.init)
+                if dest.hasPrefix("/") {
+                    current = URL(fileURLWithPath: "/")
+                    remaining = destComps + remaining
+                } else {
+                    remaining = destComps + remaining
+                }
+            } else {
+                current = next
+            }
+        }
+        return current.standardizedFileURL.path
+    }
+
+    private static func createDirectoryRollingBackOnError(_ dir: URL) throws {
+        var toCreate: [URL] = []
+        var walk = dir.standardizedFileURL
+        while walk.path != "/" && !FileManager.default.fileExists(atPath: walk.path) {
+            toCreate.append(walk)
+            walk.deleteLastPathComponent()
+        }
+        var created: [URL] = []
+        do {
+            for d in toCreate.reversed() {
+                try FileManager.default.createDirectory(at: d, withIntermediateDirectories: false)
+                created.append(d)
+            }
+        } catch {
+            for d in created.reversed() { _ = rmdir(d.path) }
+            throw error
+        }
+    }
+
+    private static func sameExistingInode(_ pathA: String, _ pathB: String) -> Bool {
+        var stA = stat()
+        var stB = stat()
+        guard stat(pathA, &stA) == 0, stat(pathB, &stB) == 0 else { return false }
+        return stA.st_dev == stB.st_dev && stA.st_ino == stB.st_ino
+    }
+
+    private static func filenamesEquivalentFallback(_ nameA: String, _ nameB: String, existingDir: String) -> Bool {
+        let dirURL = URL(fileURLWithPath: existingDir)
+        let caseSensitive = (try? dirURL.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) ?? true
+        let a = NSMutableString(string: nameA)
+        let b = NSMutableString(string: nameB)
+        if !caseSensitive {
+            CFStringFold(a, .compareCaseInsensitive, nil)
+            CFStringFold(b, .compareCaseInsensitive, nil)
+        }
+        CFStringNormalize(a, .D)
+        CFStringNormalize(b, .D)
+        return a == b
+    }
+
+    /// 在已有目录内建立 0700 私有临时目录探测挂载卷的内核文件名等价规则（如 APFS σ/ς、NFC/NFD），
+    /// 全程不触碰最终用户输出路径、不预建用户目录；若目录 ACL 禁建子目录导致探测不可用，则按卷大小写属性回退至 CoreFoundation Unicode 折叠比较。
+    private static func filenamesCollideOnMount(nameA: String, nameB: String, existingDir: String) -> Bool {
+        if nameA == nameB { return true }
+        let tmplPath = URL(fileURLWithPath: existingDir).appendingPathComponent(".kp-probe-XXXXXX").path
+        var tmpl = Array(tmplPath.utf8CString)
+        let created: String? = tmpl.withUnsafeMutableBufferPointer { buf in
+            guard let base = buf.baseAddress, mkdtemp(base) != nil else { return nil }
+            return String(cString: base)
+        }
+        guard let probeDir = created else {
+            return filenamesEquivalentFallback(nameA, nameB, existingDir: existingDir)
+        }
+        defer { _ = rmdir(probeDir) }
+
+        let pA = URL(fileURLWithPath: probeDir).appendingPathComponent(nameA).path
+        let pB = URL(fileURLWithPath: probeDir).appendingPathComponent(nameB).path
+        let fd = open(pA, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+        guard fd >= 0 else {
+            return filenamesEquivalentFallback(nameA, nameB, existingDir: existingDir)
+        }
+        close(fd)
+        defer { _ = unlink(pA) }
+        return sameExistingInode(pA, pB)
+    }
+
+    /// 结合内核 inode 比对、完整符号链接展开与私有临时目录卷内探测，判断两输出路径是否指向同一文件。
+    private static func pathsCollideOnFilesystem(_ a: URL, _ b: URL) throws -> Bool {
+        if sameExistingInode(a.path, b.path) { return true }
+        let ca = try canonicalOutputPath(a)
+        let cb = try canonicalOutputPath(b)
+        if ca == cb { return true }
+
+        let compsA = ca.split(separator: "/").map(String.init)
+        let compsB = cb.split(separator: "/").map(String.init)
+        guard compsA.count == compsB.count, !compsA.isEmpty else { return false }
+
+        var prefixPath = "/"
+        var firstDiffIdx = compsA.count
+        for i in 0..<compsA.count {
+            let nextA = (prefixPath == "/") ? ("/" + compsA[i]) : (prefixPath + "/" + compsA[i])
+            let nextB = (prefixPath == "/") ? ("/" + compsB[i]) : (prefixPath + "/" + compsB[i])
+            if i < compsA.count - 1 && sameExistingInode(nextA, nextB) {
+                prefixPath = nextA
+                continue
+            }
+            firstDiffIdx = i
+            break
+        }
+        guard firstDiffIdx < compsA.count else { return true }
+        for i in firstDiffIdx..<compsA.count {
+            if !filenamesCollideOnMount(nameA: compsA[i], nameB: compsB[i], existingDir: prefixPath) {
+                return false
+            }
+        }
+        return true
     }
 
     static func record(
@@ -412,7 +547,7 @@ enum DemoRecorder {
                     stage.setLv3PreviewState(frameSlot: 0)
                 }
             } else {
-                phaseLabel = "6/6 PRIVACY 180 TURN"
+                phaseLabel = stage.usesHandCoverPrivacy ? "6/6 PRIVACY EYE COVER" : "6/6 PRIVACY 180 TURN"
                 if !triggeredPrivacy {
                     triggeredPrivacy = true
                     stage.clearPreviewComboState()
@@ -507,6 +642,248 @@ enum DemoRecorder {
             usedFfmpeg: ffmpegPath != nil,
             outPath: ffmpegPath != nil ? outURL.path : (actualStrip ?? outURL.path),
             stripPath: actualStrip
+        )
+    }
+
+    // 录制全套 10 组通用 VTuber 演艺剧目合集视频与 2x5 高清静帧总览（浅/暗双背景）
+    static func recordActingShowcase(
+        renderer: MetalRenderer,
+        to outURL: URL,
+        gridURL: URL? = nil,
+        fps: Int = 30,
+        panelWidth: Int = 440,
+        panelHeight: Int = 484
+    ) throws -> DemoRecordReport {
+        let stage = renderer.stage
+        guard stage.usesHandCoverPrivacy else {
+            throw NSError(
+                domain: "KeyPetActing",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Pack '\(stage.manifest.id)' does not support shared 2.5D VTuber acting routines (requires flatPaperShading + arm IK)."]
+            )
+        }
+
+        let ext = outURL.pathExtension.lowercased()
+        let wantVideo = (ext == "mp4" || ext == "mov")
+        let wantPng = (ext == "png")
+        guard wantVideo || wantPng else {
+            throw NSError(
+                domain: "KeyPetActing",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "Unsupported output extension '.\(ext)' for --acting-showcase (expected .mp4, .mov, or .png)."]
+            )
+        }
+        if let gu = gridURL {
+            if wantVideo, try pathsCollideOnFilesystem(outURL, gu) {
+                throw NSError(
+                    domain: "KeyPetActing",
+                    code: 6,
+                    userInfo: [NSLocalizedDescriptionKey: "Video output and --grid cannot point to the same path: \(outURL.path)."]
+                )
+            }
+            let gExt = gu.pathExtension.lowercased()
+            guard gExt == "png" else {
+                throw NSError(
+                    domain: "KeyPetActing",
+                    code: 7,
+                    userInfo: [NSLocalizedDescriptionKey: "Unsupported --grid extension '.\(gExt)' (expected .png)."]
+                )
+            }
+        }
+
+        let ffmpegPath: String?
+        if wantVideo {
+            guard let ff = findFfmpeg() else {
+                throw NSError(
+                    domain: "KeyPetActing",
+                    code: 5,
+                    userInfo: [NSLocalizedDescriptionKey: "ffmpeg not found in PATH; pass a .png output path or install ffmpeg to encode .\(ext)."]
+                )
+            }
+            ffmpegPath = ff
+        } else {
+            ffmpegPath = nil
+        }
+
+        let pw = (panelWidth / 2) * 2
+        let ph = (panelHeight / 2) * 2
+        let headerH = 26
+        let outW = pw * 2
+        let outH = ph + headerH
+
+        let (lightBg, darkBg) = makeBackgroundPair(w: pw, h: ph)
+        var splitBuf = [UInt8](repeating: 255, count: outW * outH * 4)
+
+        let routines = VTuberRoutineId.allCases
+        let perClipSec: Float = 1.65
+        let framesPerClip = max(12, Int(round(perClipSec * Float(fps))))
+        let totalFrames = routines.count * framesPerClip
+        let needGrid = wantPng || (gridURL != nil)
+
+        var proc: Process? = nil
+        var stdinPipe: Pipe? = nil
+
+        if let ff = ffmpegPath {
+            try createDirectoryRollingBackOnError(outURL.deletingLastPathComponent())
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: ff)
+            p.arguments = [
+                "-y", "-loglevel", "error",
+                "-f", "rawvideo", "-pixel_format", "bgra",
+                "-video_size", "\(outW)x\(outH)",
+                "-framerate", "\(fps)",
+                "-i", "pipe:0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-preset", "veryfast", "-crf", "20",
+                "-movflags", "+faststart",
+                outURL.path
+            ]
+            let pipe = Pipe()
+            p.standardInput = pipe
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            try p.run()
+            proc = p
+            stdinPipe = pipe
+        }
+
+        stage.applyPoseSnapshot(seated: true, privacy: false)
+        var haloPct: Float = 0.0
+        if let standBgra = renderer.renderOffscreenBGRA(width: pw, height: ph, bg: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0), includeHud: false) {
+            haloPct = measureSilhouetteWhiteHaloPct(bgra: standBgra, width: pw, height: ph).pct
+        }
+
+        var gridTiles: [[UInt8]] = []
+        let singleOutH = ph + headerH
+        do {
+            for (ri, routine) in routines.enumerated() {
+                if wantVideo {
+                    let dur = routine.duration
+                    for k in 0..<framesPerClip {
+                        let frac = Float(k) / Float(max(1, framesPerClip - 1))
+                        let t = frac * dur
+                        stage.applyActingSnapshot(routine: routine, atTime: t, seated: true, frameSlot: 0)
+                        guard let frameBgra = renderer.renderOffscreenBGRA(
+                            width: pw, height: ph,
+                            bg: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0),
+                            includeHud: false
+                        ) else {
+                            throw NSError(domain: "KeyPetActing", code: 2, userInfo: [NSLocalizedDescriptionKey: "Render failed at \(routine.rawValue)"])
+                        }
+                        compositePremulBGRA(src: frameBgra, w: pw, h: ph, lightBg: lightBg, darkBg: darkBg, into: &splitBuf, headerH: headerH)
+                        let globalP = Float(ri * framesPerClip + k) / Float(max(1, totalFrames - 1))
+                        let leftHdr = "\(stage.manifest.id) | \(ri + 1)/\(routines.count) \(routine.shortLabel)"
+                        let rightHdr = String(format: "DARK BG | t=%.2fs | halo=%.1f%%", t, haloPct)
+                        stampHeaderBGRA(into: &splitBuf, outW: outW, headerH: headerH, leftLabel: leftHdr, rightLabel: rightHdr, progress: globalP)
+                        if let pipe = stdinPipe {
+                            try splitBuf.withUnsafeBytes { raw in
+                                if let base = raw.baseAddress {
+                                    try pipe.fileHandleForWriting.write(contentsOf: UnsafeRawBufferPointer(start: base, count: raw.count))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 单独抓取高潮帧用于 2x5 高清静态拼图
+                if needGrid {
+                    stage.applyActingSnapshot(routine: routine, atTime: routine.showcaseTime, seated: true, frameSlot: 0)
+                    guard let peakBgra = renderer.renderOffscreenBGRA(
+                        width: pw, height: ph,
+                        bg: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0),
+                        includeHud: false
+                    ) else {
+                        throw NSError(domain: "KeyPetActing", code: 2, userInfo: [NSLocalizedDescriptionKey: "Grid peak render failed at \(routine.rawValue)"])
+                    }
+                    var tile = [UInt8](repeating: 255, count: pw * singleOutH * 4)
+                    for y in 0..<ph {
+                        for x in 0..<pw {
+                            let sOff = (y * pw + x) * 4
+                            let dOff = ((y + headerH) * pw + x) * 4
+                            let a = Int(peakBgra[sOff + 3])
+                            let inv = 255 - a
+                            tile[dOff + 0] = UInt8(min(255, Int(peakBgra[sOff + 0]) + (Int(lightBg[sOff + 0]) * inv + 127) / 255))
+                            tile[dOff + 1] = UInt8(min(255, Int(peakBgra[sOff + 1]) + (Int(lightBg[sOff + 1]) * inv + 127) / 255))
+                            tile[dOff + 2] = UInt8(min(255, Int(peakBgra[sOff + 2]) + (Int(lightBg[sOff + 2]) * inv + 127) / 255))
+                            tile[dOff + 3] = 255
+                        }
+                    }
+                    stampHeaderBGRA(into: &tile, outW: pw, headerH: headerH, leftLabel: "\(ri + 1). \(routine.shortLabel)", rightLabel: "", progress: Float(ri + 1) / Float(routines.count))
+                    gridTiles.append(tile)
+                }
+            }
+        } catch {
+            if let pipe = stdinPipe { try? pipe.fileHandleForWriting.close() }
+            if let p = proc, p.isRunning { p.terminate(); p.waitUntilExit() }
+            stage.applyPoseSnapshot(seated: true, privacy: false)
+            throw error
+        }
+
+        if let pipe = stdinPipe, let p = proc {
+            try? pipe.fileHandleForWriting.close()
+            p.waitUntilExit()
+            guard p.terminationStatus == 0 else {
+                stage.applyPoseSnapshot(seated: true, privacy: false)
+                throw NSError(domain: "KeyPetActing", code: 3, userInfo: [NSLocalizedDescriptionKey: "ffmpeg exited with \(p.terminationStatus)"])
+            }
+        }
+
+        var actualGrid: String? = nil
+        var reportW = outW
+        var reportH = outH
+        if needGrid {
+            let cols = 5
+            let rows = (gridTiles.count + cols - 1) / cols
+            let gw = pw * cols
+            let gh = singleOutH * rows
+            var grid = [UInt8](repeating: 24, count: gw * gh * 4)
+            for (k, tile) in gridTiles.enumerated() {
+                let gx = (k % cols) * pw
+                let gy = (k / cols) * singleOutH
+                for y in 0..<singleOutH {
+                    let sOff = y * pw * 4
+                    let dOff = ((gy + y) * gw + gx) * 4
+                    grid.replaceSubrange(dOff..<(dOff + pw * 4), with: tile[sOff..<(sOff + pw * 4)])
+                }
+            }
+            var gridTargets: [URL] = []
+            if wantPng { gridTargets.append(outURL) }
+            if let gu = gridURL {
+                if wantVideo && sameExistingInode(outURL.path, gu.path) {
+                    stage.applyPoseSnapshot(seated: true, privacy: false)
+                    throw NSError(
+                        domain: "KeyPetActing",
+                        code: 6,
+                        userInfo: [NSLocalizedDescriptionKey: "Video output and --grid resolved to the same file: \(outURL.path)."]
+                    )
+                }
+                gridTargets.append(gu)
+            }
+            var writtenPaths: [String] = []
+            for target in gridTargets {
+                if writtenPaths.contains(where: { sameExistingInode($0, target.path) }) { continue }
+                try createDirectoryRollingBackOnError(target.deletingLastPathComponent())
+                try writeBGRAPng(grid, width: gw, height: gh, to: target)
+                writtenPaths.append(target.path)
+            }
+            actualGrid = gridURL?.path ?? (wantPng ? outURL.path : nil)
+            if !wantVideo {
+                reportW = gw
+                reportH = gh
+            }
+        }
+
+        stage.applyPoseSnapshot(seated: true, privacy: false)
+        return DemoRecordReport(
+            packId: stage.manifest.id,
+            frames: wantVideo ? totalFrames : gridTiles.count,
+            fps: fps,
+            width: reportW,
+            height: reportH,
+            darkHaloPct: haloPct,
+            usedFfmpeg: ffmpegPath != nil,
+            outPath: outURL.path,
+            stripPath: actualGrid
         )
     }
 }

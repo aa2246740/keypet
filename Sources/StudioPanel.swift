@@ -5,6 +5,7 @@ import AppKit
 final class StudioViewModel: ObservableObject {
     @Published var packs: [CharacterPackEntry] = []
     @Published var activePackId: String = ""
+    @Published var supportsSharedActing: Bool = false
     @Published var paletteIndex: Int = 0
     @Published var keyboardTheme: String = KeyboardCaseTheme.obsidianOrange.rawValue
     @Published var isCel: Bool = false
@@ -45,6 +46,7 @@ final class StudioViewModel: ObservableObject {
     var onOpenExternalFolder: (() -> Void)?
     var onApplyAppearance: (() -> Void)?
     var onTriggerClip: ((String) -> Void)?
+    var onTriggerRoutine: ((VTuberRoutineId) -> Void)?
     var onEquipProp: ((String, String?) -> Void)?
     var onLiveCalibrate: (() -> Void)?
     var onSaveManifest: (() -> String)?
@@ -191,6 +193,15 @@ struct StudioPanelView: View {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
                     ForEach(sigs, id: \.self) { clip in
                         Button(clip) { vm.onTriggerClip?(clip) }.controlSize(.small)
+                    }
+                }
+            }
+            if vm.supportsSharedActing {
+                Divider()
+                Text("通用 VTuber 演艺剧目").font(.subheadline.weight(.medium))
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                    ForEach(VTuberRoutineId.allCases) { routine in
+                        Button(routine.displayName) { vm.onTriggerRoutine?(routine) }.controlSize(.small)
                     }
                 }
             }
