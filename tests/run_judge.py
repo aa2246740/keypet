@@ -15,6 +15,7 @@ BIN = APP / "Contents" / "MacOS" / "KeyPet"
 BUNDLED_PACKS = [
     "claude-chibi",
     "deepseek-whalechan",
+    "gemini-starcat",
     "glm-fennec",
     "naiwa-v7-classic",
 ]
@@ -26,6 +27,7 @@ CASES = [
     "desk_typer_120hz_settle_and_ambient_interrupt",
     "ambient_driver_zero_ik_and_settle",
     "privacy_multilingual_and_180_turn",
+    "vtuber_acting_library_10_routines_and_settle",
     "pixel_hit_union_and_bgra_render",
     "agent_socket_protocol_whitelist",
     "hud_atlas_overflow_reset_and_ring_pool",

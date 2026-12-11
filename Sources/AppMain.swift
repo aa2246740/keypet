@@ -698,6 +698,10 @@ final class KeyPetAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             self?.renderer.stage.triggerSignatureClip(named: clip)
             self?.renderer.wake(immediateRender: true)
         }
+        vm.onTriggerRoutine = { [weak self] routine in
+            self?.renderer.stage.triggerActingRoutine(routine, autonomous: false)
+            self?.renderer.wake(immediateRender: true)
+        }
         vm.onEquipProp = { [weak self] slotStr, propId in
             guard let self = self, let sl = AccessorySlotId(rawValue: slotStr) else { return }
             if let pid = propId, let asset = self.loadedProps[pid] {
@@ -873,6 +877,29 @@ struct KeyPetMain {
                 exit(0)
             } catch {
                 fputs("RECORD_DEMO_FAIL: \(error)\n", stderr)
+                exit(1)
+            }
+        }
+        if let idx = args.firstIndex(of: "--acting-showcase"), idx + 2 < args.count {
+            do {
+                let pk = try loadPackEntry(at: args[idx+1])
+                let r = try MetalRenderer(initialPack: pk)
+                let fps = args.firstIndex(of: "--fps").flatMap { $0 + 1 < args.count ? Int(args[$0+1]) : nil } ?? 30
+                let pw = args.firstIndex(of: "--width").flatMap { $0 + 1 < args.count ? Int(args[$0+1]) : nil } ?? 440
+                let ph = args.firstIndex(of: "--height").flatMap { $0 + 1 < args.count ? Int(args[$0+1]) : nil } ?? 484
+                let gridPath = args.firstIndex(of: "--grid").flatMap { $0 + 1 < args.count ? args[$0+1] : nil }
+                let rep = try DemoRecorder.recordActingShowcase(
+                    renderer: r,
+                    to: URL(fileURLWithPath: args[idx+2]),
+                    gridURL: gridPath.map { URL(fileURLWithPath: $0) },
+                    fps: max(5, min(60, fps)),
+                    panelWidth: max(120, min(720, pw)),
+                    panelHeight: max(120, min(800, ph))
+                )
+                print(String(format: "ACTING_SHOWCASE_OK pack=%@ frames=%d fps=%d size=%dx%d ffmpeg=%@ darkHalo=%.1f%% out=%@ grid=%@", rep.packId, rep.frames, rep.fps, rep.width, rep.height, rep.usedFfmpeg ? "true" : "false", rep.darkHaloPct, rep.outPath, rep.stripPath ?? "none"))
+                exit(0)
+            } catch {
+                fputs("ACTING_SHOWCASE_FAIL: \(error)\n", stderr)
                 exit(1)
             }
         }
@@ -1068,6 +1095,7 @@ struct KeyPetMain {
         let glmUrl = resChars.appendingPathComponent("glm-fennec.keypet")
         let claudeUrl = resChars.appendingPathComponent("claude-chibi.keypet")
         let dsUrl = resChars.appendingPathComponent("deepseek-whalechan.keypet")
+        let geminiUrl = resChars.appendingPathComponent("gemini-starcat.keypet")
         let naiwaUrl = resChars.appendingPathComponent("naiwa-v7-classic.keypet")
 
         let tests: [(String, () throws -> Void)] = [
@@ -1092,8 +1120,8 @@ struct KeyPetMain {
                     }
                 }
                 try checkHandPoseBones(a, glm.id)
-                // 校验其余 3 个内置包均可完整加载且 SHA-256 合法
-                for (u, expJoints, checkPoses) in [(claudeUrl, 23, true), (dsUrl, 23, true), (naiwaUrl, 23, false)] {
+                // 校验其余 4 个内置包均可完整加载且 SHA-256 合法
+                for (u, expJoints, checkPoses) in [(claudeUrl, 23, true), (dsUrl, 23, true), (geminiUrl, 23, true), (naiwaUrl, 23, false)] {
                     let pk = try loadPackEntry(at: u.path)
                     let loaded = try NwskelLoader.loadCharacter(device: dev, url: pk.modelURL, manifest: pk.manifest)
                     try check(loaded.joints.count == expJoints, "expected \(expJoints) joints on \(pk.id), got \(loaded.joints.count)")
@@ -1117,6 +1145,7 @@ struct KeyPetMain {
                 let naiwa = try loadPackEntry(at: naiwaUrl.path)
                 let claude = try loadPackEntry(at: claudeUrl.path)
                 let ds = try loadPackEntry(at: dsUrl.path)
+                let gemini = try loadPackEntry(at: geminiUrl.path)
                 let r = try MetalRenderer(initialPack: glm)
                 let props = loadBundledProps(device: r.device)
                 try check(props.count == 4, "expected 4 starter props, got \(props.count)")
@@ -1129,6 +1158,8 @@ struct KeyPetMain {
                 try check(r.stage.asset.joints.count == 23, "claude-chibi swap failed")
                 try r.swapCharacterPack(to: ds, preserveEquipped: props)
                 try check(r.stage.asset.joints.count == 23, "deepseek-whalechan swap failed")
+                try r.swapCharacterPack(to: gemini, preserveEquipped: props)
+                try check(r.stage.asset.joints.count == 23, "gemini-starcat swap failed")
                 try r.swapCharacterPack(to: glm, preserveEquipped: props)
                 try check(r.stage.asset.joints.count == 23, "glm-fennec swap back failed")
             }),
@@ -1193,12 +1224,55 @@ struct KeyPetMain {
                 try check(PasswordLabelMatcher.looksLikePasswordFieldLabel("Enter your password"), "en password")
                 try check(PasswordLabelMatcher.looksLikePasswordFieldLabel("パスワード"), "ja password")
                 try check(!PasswordLabelMatcher.looksLikePasswordFieldLabel("search bar"), "search blacklist")
+                // 2.5D 剪纸角色隐私态：原地闭眼 + 双手遮眼（不 180° 翻转暴露纸片侧面）
                 let glm = try loadPackEntry(at: glmUrl.path)
                 let r = try MetalRenderer(initialPack: glm)
                 r.stage.setPrivacyMode(true, snapPose: true)
-                try check(abs(r.stage.privacyTurnAngle - .pi) < 0.01, "privacy 180 turn")
+                r.stage.step(1.0 / 60.0, frameSlot: 0)
+                try check(r.stage.usesHandCoverPrivacy, "2.5D cutout must use hand-cover privacy")
+                try check(abs(r.stage.privacyCoverBlend - 1.0) < 0.01 && abs(r.stage.privacyTurnAngle) < 0.01, "2.5D privacy must cover eyes without 180 turn")
+                if let uL = r.stage.roles.upperArmL, let hL = r.stage.roles.handL,
+                   let uR = r.stage.roles.upperArmR, let hR = r.stage.roles.handR {
+                    let shLY = r.stage.jointWorldMatrices[uL].columns.3.y
+                    let haLY = r.stage.jointWorldMatrices[hL].columns.3.y
+                    let shRY = r.stage.jointWorldMatrices[uR].columns.3.y
+                    let haRY = r.stage.jointWorldMatrices[hR].columns.3.y
+                    try check(haLY > shLY + 0.04 && haRY > shRY + 0.04, "2.5D privacy hands must raise above shoulders to cover eyes")
+                }
                 try check(!r.stage.triggerOrganicAmbientMoment(now: 200.0), "privacy blocks ambient")
                 try check(!r.stage.triggerHoverCuriosity(now: 200.0, nx: 0.5, ny: 0.5), "privacy blocks hover")
+                // 3D 立体角色（奶蛙）仍保留 180° 转身隐私态
+                let naiwa = try loadPackEntry(at: naiwaUrl.path)
+                let r3d = try MetalRenderer(initialPack: naiwa)
+                r3d.stage.setPrivacyMode(true, snapPose: true)
+                try check(!r3d.stage.usesHandCoverPrivacy && abs(r3d.stage.privacyTurnAngle - .pi) < 0.01, "3D frog keeps 180 turn privacy")
+            }),
+            ("vtuber_acting_library_10_routines_and_settle", {
+                let glm = try loadPackEntry(at: glmUrl.path)
+                let r = try MetalRenderer(initialPack: glm)
+                var fakeNow = 500.0
+                r.stage.clockProvider = { fakeNow }
+                r.stage.hardwareKeyDownChecker = { _ in false }
+                try check(VTuberRoutineId.allCases.count == 10, "expected 10 shared VTuber routines")
+                // 校验全部 10 组通用剧目均可触发、有限姿态渲染、完播后自动收敛回 0 FPS
+                for routine in VTuberRoutineId.allCases {
+                    r.stage.applyActingSnapshot(routine: routine, atTime: routine.showcaseTime, seated: true)
+                    for m in r.stage.jointWorldMatrices {
+                        try check(m.columns.3.x.isFinite && m.columns.3.y.isFinite && m.columns.3.z.isFinite, "non-finite joint in \(routine.rawValue)")
+                    }
+                }
+                // 校验自主演艺可在按键瞬间被打断并回归 0 FPS
+                r.stage.triggerActingRoutine(.waveHello, autonomous: true)
+                try check(r.stage.activeActingRoutine == .waveHello, "waveHello must activate")
+                r.stage.onKeyDown(keyCode: 0x03, isRepeat: false)
+                try check(r.stage.activeActingRoutine == nil, "autonomous acting routine must interrupt on key down")
+                _ = r.stage.onKeyUp(keyCode: 0x03)
+                for f in 0..<720 { fakeNow += 1.0/120.0; r.stage.step(1.0/120.0, frameSlot: f % 3) }
+                try check(r.stage.isSettled(), "must settle to 0 FPS after acting interrupt")
+                // 校验手播剧目自动完播并归零休眠
+                r.stage.triggerActingRoutine(.shockRecoil, autonomous: false)
+                for f in 0..<480 { fakeNow += 1.0/120.0; r.stage.step(1.0/120.0, frameSlot: f % 3) }
+                try check(r.stage.activeActingRoutine == nil && r.stage.isSettled(), "manual acting routine must finish and settle to 0 FPS")
             }),
             ("pixel_hit_union_and_bgra_render", {
                 let glm = try loadPackEntry(at: glmUrl.path)

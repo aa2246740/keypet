@@ -107,6 +107,11 @@ final class CharacterStage {
     var shouldSilenceKeyInput: Bool = false
     private(set) var privacyMode: Bool = false
     private(set) var privacyTurnAngle: Float = 0
+    private(set) var privacyCoverBlend: Float = 0
+    private(set) var activeActingRoutine: VTuberRoutineId? = nil
+    private(set) var actingRoutineTime: Float = 0
+    private var actingRoutineAutonomous: Bool = false
+    private var lastActingEggId: VTuberRoutineId? = nil
     private(set) var peekMode: Bool = false
     private(set) var peekSideRight: Bool = true
     private(set) var peekSlideBlend: Float = 0
@@ -208,6 +213,7 @@ final class CharacterStage {
     private var idleRngState: UInt64 = 0x9E3779B97F4A7C15 ^ UInt64(truncatingIfNeeded: ProcessInfo.processInfo.processIdentifier)
 
     private var isPlanarCutout: Bool { manifest.posture.flatPaperShading == true }
+    var usesHandCoverPrivacy: Bool { isPlanarCutout && hasArmIK }
     private var strikeTipYFactor: Float { isPlanarCutout ? 0.80 : 0.35 }
 
     private func nextIdleUnit() -> Float {
@@ -396,8 +402,38 @@ final class CharacterStage {
         playOneShot(clip: clipName, maxDuration: 2.4, standing: isStanding && manifest.driver == .deskTyper, seatedOverlay: !isStanding && manifest.driver == .deskTyper, autonomous: false)
     }
 
+    func triggerActingRoutine(_ routine: VTuberRoutineId, autonomous: Bool = false) {
+        guard !privacyMode, usesHandCoverPrivacy else { return }
+        cancelOneShot()
+        activeActingRoutine = routine
+        actingRoutineTime = 0
+        actingRoutineAutonomous = autonomous
+        steppedNeedsFlush = true
+        poseGeneration &+= 1
+    }
+
+    func cancelActingRoutine() {
+        guard activeActingRoutine != nil else { return }
+        activeActingRoutine = nil
+        actingRoutineTime = 0
+        actingRoutineAutonomous = false
+        steppedNeedsFlush = true
+        poseGeneration &+= 1
+    }
+
+    func applyActingSnapshot(routine: VTuberRoutineId, atTime: Float, seated: Bool = true, frameSlot: Int = 0) {
+        applyPoseSnapshot(seated: seated, privacy: false, frameSlot: frameSlot)
+        guard usesHandCoverPrivacy else { return }
+        activeActingRoutine = routine
+        actingRoutineTime = max(0, min(routine.duration, atTime))
+        actingRoutineAutonomous = false
+        evaluateAndUploadPose(frameSlot: frameSlot)
+        poseGeneration &+= 1
+    }
+
     private func playOneShot(clip: String, maxDuration: Float? = nil, standing: Bool = false, seatedOverlay: Bool = false, pauseGlance: Bool = false, autonomous: Bool = false) {
         guard asset.clipByName[clip] != nil else { return }
+        cancelActingRoutine()
         oneShotActive = true
         oneShotMaxDuration = maxDuration
         oneShotStanding = standing
@@ -446,13 +482,15 @@ final class CharacterStage {
             deskRig.lockForPrivacy()
             combo.reset()
             cancelOneShot()
+            cancelActingRoutine()
             doubleBlinkPending = false; doubleBlinkGapTimer = 0
             ambientHeadTiltTarget = 0; ambientHeadTiltTimer = 0
             idleFidgetTimer = 0; idleFidgetSecondDone = true
             pokeWaveTimer = 0; pokeLaugh = 0; blinkOverlayTimer = 0
             pauseThinkerArmed = false; recentKeyCountForPause = 0
             if snapPose {
-                privacyTurnAngle = .pi
+                privacyTurnAngle = usesHandCoverPrivacy ? 0.0 : .pi
+                privacyCoverBlend = usesHandCoverPrivacy ? 1.0 : 0.0
                 ambientHeadTiltZ = 0
                 gaze = .zero; targetGaze = .zero
                 leftHandGoal = leftHomePos; leftHandSpring.pos = leftHomePos; leftHandSpring.vel = .zero
@@ -464,6 +502,7 @@ final class CharacterStage {
             }
         } else if snapPose {
             privacyTurnAngle = 0
+            privacyCoverBlend = 0
             poseGeneration &+= 1
         }
     }
@@ -481,7 +520,20 @@ final class CharacterStage {
         agentState = next
         waitingFlagActive = (next == .waiting)
         if !privacyMode {
-            if next == .success, let c = resolveSlotClip(manifest.actionSlots.celebrate) ?? resolveSlotClip(manifest.actionSlots.jump) {
+            if usesHandCoverPrivacy {
+                switch next {
+                case .thinking:
+                    triggerActingRoutine(.chinThink, autonomous: true)
+                case .waiting:
+                    triggerActingRoutine(.boredDrum, autonomous: true)
+                case .success:
+                    triggerActingRoutine((ambientCycleIndex % 2 == 0) ? .doublePeace : .hypeFistPump, autonomous: true)
+                case .error:
+                    triggerActingRoutine(.shockRecoil, autonomous: true)
+                case .working, .idle:
+                    if actingRoutineAutonomous { cancelActingRoutine() }
+                }
+            } else if next == .success, let c = resolveSlotClip(manifest.actionSlots.celebrate) ?? resolveSlotClip(manifest.actionSlots.jump) {
                 playOneShot(clip: c, maxDuration: 1.6, standing: manifest.driver == .deskTyper, autonomous: true)
             } else if next == .error, let c = resolveSlotClip(manifest.actionSlots.hit) {
                 playOneShot(clip: c, maxDuration: 0.9, seatedOverlay: manifest.driver == .deskTyper, autonomous: true)
@@ -501,6 +553,7 @@ final class CharacterStage {
 
         // 0.12s 快速打断自主演出与自然歪头微动作，立即回位敲键
         if oneShotActive && oneShotIsAutonomous { cancelOneShot() }
+        if activeActingRoutine != nil && actingRoutineAutonomous { cancelActingRoutine() }
         doubleBlinkPending = false; doubleBlinkGapTimer = 0
         ambientHeadTiltTarget = 0; ambientHeadTiltTimer = 0
         idleFidgetTimer = 0; idleFidgetSecondDone = true
@@ -652,10 +705,17 @@ final class CharacterStage {
         if manifest.driver == .ambient { ambientBounce.impulse(2.8) }
         idleBreathTimer = 1.6
         let pool = (manifest.actionSlots.poke ?? []).compactMap { resolveSlotClip($0) }
-        if !pool.isEmpty && !peekMode && !isThrowFlying {
-            let clip = pool[pokeCycleIndex % pool.count]
-            pokeCycleIndex &+= 1
-            playOneShot(clip: clip, maxDuration: 1.9, standing: false, seatedOverlay: manifest.driver == .deskTyper, autonomous: false)
+        if !peekMode && !isThrowFlying {
+            if usesHandCoverPrivacy && (pokeCycleIndex % 2 == 1 || pool.isEmpty) {
+                let vPool = VTuberActingLibrary.pokePool
+                let r = vPool[(pokeCycleIndex / 2) % vPool.count]
+                pokeCycleIndex &+= 1
+                triggerActingRoutine(r, autonomous: false)
+            } else if !pool.isEmpty {
+                let clip = pool[pokeCycleIndex % pool.count]
+                pokeCycleIndex &+= 1
+                playOneShot(clip: clip, maxDuration: 1.9, standing: false, seatedOverlay: manifest.driver == .deskTyper, autonomous: false)
+            }
         }
     }
 
@@ -665,6 +725,7 @@ final class CharacterStage {
         frozenTrayForDrag = trayBlend; frozenCamForDrag = cameraBlend
         sitBlend = 0.0; armIKWeight = 0.0; overlayMaskWeight = 0.0
         cancelOneShot()
+        cancelActingRoutine()
         heldKeysByCode.removeAll()
         leftAssignedKeyId = nil; rightAssignedKeyId = nil
         leftStrikeTimer = 0; rightStrikeTimer = 0
@@ -714,7 +775,7 @@ final class CharacterStage {
     @discardableResult
     func triggerOrganicAmbientMoment(now: Double, lowPowerMode: Bool = false) -> Bool {
         if privacyMode || shouldSilenceKeyInput || lowPowerMode { return false }
-        if isDragging || isThrowFlying || isWindowLocomoting || peekMode || oneShotActive || !heldKeysByCode.isEmpty { return false }
+        if isDragging || isThrowFlying || isWindowLocomoting || peekMode || oneShotActive || activeActingRoutine != nil || !heldKeysByCode.isEmpty { return false }
         if agentState != .idle || combo.tier > 0 { return false }
 
         let keyIdle = lastKeyActivityWall.map { max(0, now - $0) } ?? 25.0
@@ -735,6 +796,11 @@ final class CharacterStage {
         // 1. 打字停顿 8s 托腮/歪头思考
         if pauseThinkerArmed && keyIdle >= 8.0 && dramaLevel != .quiet {
             pauseThinkerArmed = false; recentKeyCountForPause = 0
+            if usesHandCoverPrivacy && nextIdleUnit() < 0.72 {
+                let r: VTuberRoutineId = (nextIdleUnit() < 0.60) ? .chinThink : .boredDrum
+                triggerActingRoutine(r, autonomous: true)
+                return true
+            }
             if let tc = resolveSlotClip(manifest.actionSlots.typing_pause) {
                 blinkOverlayTimer = 0.24
                 playOneShot(clip: tc, maxDuration: 1.9, seatedOverlay: manifest.driver == .deskTyper, pauseGlance: true, autonomous: true)
@@ -742,12 +808,26 @@ final class CharacterStage {
             }
         }
 
-        // 2. 闲置防重复随机彩蛋（兼顾纯鼠标浏览场景，不再机械按固定顺序循环）
+        // 2. 闲置防重复随机彩蛋（2.5D 角色优先混入通用 VTuber 演艺剧目库，兼顾旧烘焙动作）
         let eggMinIdle: Double = (dramaLevel == .spicy) ? 8.0 : 14.0
         let eggCooldown: Double = (dramaLevel == .spicy) ? 13.0 : 21.0
         let eggs = (manifest.actionSlots.idle_egg ?? []).compactMap { resolveSlotClip($0) }
-        if dramaLevel != .quiet && !eggs.isEmpty && keyIdle >= eggMinIdle && ptrIdle >= 3.5 && simTime > mousingUntil && (now - lastAmbientEggWall) >= eggCooldown {
+        if dramaLevel != .quiet && (usesHandCoverPrivacy || !eggs.isEmpty) && keyIdle >= eggMinIdle && ptrIdle >= 3.5 && simTime > mousingUntil && (now - lastAmbientEggWall) >= eggCooldown {
             lastAmbientEggWall = now
+            if usesHandCoverPrivacy && (eggs.isEmpty || nextIdleUnit() < 0.78) {
+                let pick: VTuberRoutineId
+                if keyIdle >= 28.0 && lastActingEggId != .sleepyDoze && nextIdleUnit() < 0.35 {
+                    pick = .sleepyDoze
+                } else {
+                    let vPool = VTuberActingLibrary.idleEggPool.filter { $0 != lastActingEggId }
+                    let idx = min(vPool.count - 1, Int(nextIdleUnit() * Float(vPool.count)))
+                    pick = vPool[idx]
+                }
+                lastActingEggId = pick
+                sBelly.impulse(0.9); sTail.impulse(2.0)
+                triggerActingRoutine(pick, autonomous: true)
+                return true
+            }
             let pool = eggs.count > 1 ? eggs.filter { $0 != lastIdleEggName } : eggs
             let pickIdx = min(pool.count - 1, Int(nextIdleUnit() * Float(pool.count)))
             let clip = pool[pickIdx]
@@ -848,7 +928,7 @@ final class CharacterStage {
 
     @discardableResult
     func triggerHoverCuriosity(now: Double, nx: Float, ny: Float) -> Bool {
-        if privacyMode || shouldSilenceKeyInput || isDragging || isThrowFlying || peekMode || oneShotActive || !heldKeysByCode.isEmpty { return false }
+        if privacyMode || shouldSilenceKeyInput || isDragging || isThrowFlying || peekMode || oneShotActive || activeActingRoutine != nil || !heldKeysByCode.isEmpty { return false }
         let cd: Double = (dramaLevel == .spicy) ? 14.0 : 22.0
         guard (now - lastHoverCuriosityWall) >= cd else { return false }
         lastHoverCuriosityWall = now
@@ -891,7 +971,7 @@ final class CharacterStage {
     }
 
     func isSettled() -> Bool {
-        if isDragging || isThrowFlying || isWindowLocomoting || oneShotActive || !heldKeysByCode.isEmpty { return false }
+        if isDragging || isThrowFlying || isWindowLocomoting || oneShotActive || activeActingRoutine != nil || !heldKeysByCode.isEmpty { return false }
         if crossfadeT < 0.999 || holdAtClipTime == nil { return false }
         if idleBreathTimer > 0.01 || idleFidgetTimer > 0.01 || pokeWaveTimer > 0.01 || pokeLaugh > 0.01 || blinkOverlayTimer > 0.01 { return false }
         if doubleBlinkPending || doubleBlinkGapTimer > 0.005 || ambientHeadTiltTimer > 0.01 || abs(ambientHeadTiltZ - ambientHeadTiltTarget) > 0.005 { return false }
@@ -901,8 +981,9 @@ final class CharacterStage {
         let tgt = desiredTargets()
         if abs(sitBlend - tgt.sit) > 0.005 || abs(trayBlend - tgt.tray) > 0.005 || abs(armIKWeight - tgt.ik) > 0.01 || abs(overlayMaskWeight - tgt.overlay) > 0.01 { return false }
         if manifest.desk.enabled && !deskRig.isSettled() { return false }
-        let turnGoal: Float = privacyMode ? .pi : 0.0
-        if abs(privacyTurnAngle - turnGoal) > 0.01 { return false }
+        let turnGoal: Float = (privacyMode && !usesHandCoverPrivacy) ? .pi : 0.0
+        let coverGoal: Float = (privacyMode && usesHandCoverPrivacy) ? 1.0 : 0.0
+        if abs(privacyTurnAngle - turnGoal) > 0.01 || abs(privacyCoverBlend - coverGoal) > 0.01 { return false }
         if abs(peekSlideBlend - (peekMode ? 1.0 : 0.0)) > 0.01 { return false }
         if abs(sBelly.value) > 0.015 || abs(sBelly.velocity) > 0.015 { return false }
         if abs(sHipSquash.value) > 0.015 || abs(sHipSquash.velocity) > 0.015 { return false }
@@ -921,10 +1002,12 @@ final class CharacterStage {
     // ---------------- 确定性姿态快照（供 --contact-sheet 与离线裁判使用） ----------------
     func applyPoseSnapshot(clipName: String? = nil, atTime: Float = 0, seated: Bool = true, privacy: Bool = false, keys: [String] = [], mouseNorm: SIMD2<Float>? = nil, frameSlot: Int = 0) {
         privacyMode = privacy
-        privacyTurnAngle = privacy ? .pi : 0.0
+        privacyTurnAngle = (privacy && !usesHandCoverPrivacy) ? .pi : 0.0
+        privacyCoverBlend = (privacy && usesHandCoverPrivacy) ? 1.0 : 0.0
         peekMode = false; peekSlideBlend = 0
         isDragging = false; isThrowFlying = false; isWindowLocomoting = false
         oneShotActive = false; oneShotStanding = false; oneShotSeatedOverlay = false
+        activeActingRoutine = nil; actingRoutineTime = 0; actingRoutineAutonomous = false
         heldKeysByCode.removeAll()
         deskRig.lockForPrivacy()
         leftAssignedKeyId = nil; rightAssignedKeyId = nil
@@ -1081,9 +1164,20 @@ final class CharacterStage {
             pokeLaugh = max(0, pokeLaugh - safeDt * 4.5)
         }
 
-        let turnGoal: Float = privacyMode ? .pi : 0.0
+        let turnGoal: Float = (privacyMode && !usesHandCoverPrivacy) ? .pi : 0.0
         privacyTurnAngle += (turnGoal - privacyTurnAngle) * min(1, safeDt * 10.0)
         if abs(privacyTurnAngle - turnGoal) < 0.002 { privacyTurnAngle = turnGoal }
+        let coverGoal: Float = (privacyMode && usesHandCoverPrivacy) ? 1.0 : 0.0
+        privacyCoverBlend += (coverGoal - privacyCoverBlend) * min(1, safeDt * 10.0)
+        if abs(privacyCoverBlend - coverGoal) < 0.002 { privacyCoverBlend = coverGoal }
+        if let routine = activeActingRoutine {
+            actingRoutineTime += safeDt
+            if actingRoutineTime >= routine.duration {
+                activeActingRoutine = nil
+                actingRoutineTime = 0
+                actingRoutineAutonomous = false
+            }
+        }
         let peekGoal: Float = peekMode ? 1.0 : 0.0
         peekSlideBlend += (peekGoal - peekSlideBlend) * min(1, safeDt * 9.0)
         if abs(peekSlideBlend - peekGoal) < 0.002 { peekSlideBlend = peekGoal }
@@ -1240,7 +1334,7 @@ final class CharacterStage {
     }
 
     // ---------------- 2-Bone 弯肘解析 IK ----------------
-    private func solveTwoBoneArmIK(upperIdx: Int, lowerIdx: Int, handIdx: Int, l1: Float, l2: Float, targetWorld: SIMD3<Float>, sideSign: Float, weight: Float, rootModelInv: simd_float4x4) {
+    private func solveTwoBoneArmIK(upperIdx: Int, lowerIdx: Int, handIdx: Int, l1: Float, l2: Float, targetWorld: SIMD3<Float>, sideSign: Float, weight: Float, rootModelInv: simd_float4x4, poleOverride: SIMD3<Float>? = nil) {
         if weight < 0.005 { return }
         recomputeWorldJoints()
         // 通用近腹防穿模净空：当 3D DeskTyper 敲击近排居中键（G/H/V/B/N/M/SPACE）时，
@@ -1295,7 +1389,7 @@ final class CharacterStage {
             : (manifest.posture.elbowPoleBackZ + nearBelly * 1.15)
         let poleXBase: Float = hasExplicitY ? max(manifest.posture.elbowPoleOutX, 0.35) : max(manifest.posture.elbowPoleOutX, 0.85)
         let poleXNear: Float = hasExplicitY ? 0.24 : 0.65
-        let poleHint = SIMD3<Float>(
+        let poleHint = poleOverride ?? SIMD3<Float>(
             sideSign * (poleXBase + nearBelly * poleXNear),
             poleY,
             poleZ
@@ -1352,10 +1446,9 @@ final class CharacterStage {
         return deskRig.mousePalmWorldPos(trayMatrix: trayM, extraY: extraY)
     }
 
-    private func alignHandWristToDesk(lowerIdx: Int, handIdx: Int, targetYawRad: Float, targetPitchRad: Float = 0.0, weight: Float, maxAngleDeg: Float = 62.0) {
+    private func alignHandWristToQuaternion(lowerIdx: Int, handIdx: Int, targetModelQ: simd_quatf, weight: Float, maxAngleDeg: Float = 62.0) {
         if weight < 0.005 { return }
         let lowerModelQ = simd_quatf(jointWorldMatrices[lowerIdx])
-        let targetModelQ = quatRotY(targetYawRad) * quatRotX(targetPitchRad)
         var rel = lowerModelQ.inverse * targetModelQ
         if rel.real < 0 { rel = -rel }
         let halfAng = acos(clampf(rel.real, -1, 1))
@@ -1365,6 +1458,56 @@ final class CharacterStage {
             rel = simd_quatf(ix: ax.x * sin(maxHalf), iy: ax.y * sin(maxHalf), iz: ax.z * sin(maxHalf), r: cos(maxHalf))
         }
         evalLocalRots[handIdx] = simd_slerp(evalLocalRots[handIdx], rel, clampf(weight, 0, 1))
+    }
+
+    private func alignHandWristToDesk(lowerIdx: Int, handIdx: Int, targetYawRad: Float, targetPitchRad: Float = 0.0, weight: Float, maxAngleDeg: Float = 62.0) {
+        let targetModelQ = quatRotY(targetYawRad) * quatRotX(targetPitchRad)
+        alignHandWristToQuaternion(lowerIdx: lowerIdx, handIdx: handIdx, targetModelQ: targetModelQ, weight: weight, maxAngleDeg: maxAngleDeg)
+    }
+
+    private func faceOffsetToWorld(_ offset: SIMD3<Float>, charModelM: simd_float4x4) -> SIMD3<Float> {
+        let eyeSock = manifest.sockets?["face_eyes"]
+        let eyeLocal = eyeSock?.posVec ?? SIMD3<Float>(0, 0.12, 0.088)
+        let eyeScale = max(0.75, min(1.35, eyeSock?.scale ?? 1.0))
+        let eyeRotZ = deg2rad(eyeSock?.rotVecDeg.z ?? 0)
+        let c = cos(eyeRotZ), s = sin(eyeRotZ)
+        let headW = roles.head.map { jointWorldMatrices[$0] } ?? mat4Identity()
+        let ox = offset.x * eyeScale
+        let oy = offset.y * eyeScale
+        let rotOff = SIMD3<Float>(ox * c - oy * s, ox * s + oy * c, offset.z)
+        let p4 = charModelM * headW * SIMD4<Float>(eyeLocal.x + rotOff.x, eyeLocal.y + rotOff.y, eyeLocal.z + rotOff.z, 1)
+        return SIMD3<Float>(p4.x, p4.y, p4.z)
+    }
+
+    private func eyeCoverWristGoalsWorld(charModelM: simd_float4x4) -> (left: SIMD3<Float>, right: SIMD3<Float>) {
+        recomputeWorldJoints()
+        // 补偿俯视机位（~9°）在 dz=+0.076 处的视差下移，并沿眼轴 rotZ 对齐双腕
+        let pL = faceOffsetToWorld(SIMD3<Float>( 0.068, -0.028, 0.076), charModelM: charModelM)
+        let pR = faceOffsetToWorld(SIMD3<Float>(-0.068, -0.028, 0.076), charModelM: charModelM)
+        return (pL, pR)
+    }
+
+    private func mapHandPoseBone(_ set: HandPoseBoneSet, pose: VTuberHandPose) -> Int? {
+        switch pose {
+        case .rest:  return set.rest ?? set.open
+        case .press: return set.press ?? set.rest
+        case .mouse: return set.mouse ?? set.rest
+        case .open:  return set.open ?? set.rest
+        }
+    }
+
+    private func resolveExpressionMorphIndex(_ slot: VTuberExpressionSlot) -> Int? {
+        let ec = manifest.eyeConfig
+        let name: String?
+        switch slot {
+        case .blink:       name = ec.blinkMorph
+        case .blush:       name = ec.mouthLaughMorph
+        case .shock:       name = ec.mouthShockMorph
+        case .fierce:      name = ec.fierceEyeMorph
+        case .sideGlance:  name = ec.sideGlanceMorph
+        case .starryLaugh: name = ec.laughEyeMorph
+        }
+        return name.flatMap { asset.morphIndexByName[$0] }
     }
 
     @discardableResult
@@ -1495,7 +1638,7 @@ final class CharacterStage {
             let sitPos = SIMD3<Float>(0, posP.sitHipY + hopY, evalLocalTrans[hi].z)
             evalLocalTrans[hi] = simd_mix(evalLocalTrans[hi] + SIMD3(0, hopY, 0), sitPos, SIMD3<Float>(repeating: sb))
 
-            if privacyMode {
+            if privacyMode && !usesHandCoverPrivacy {
                 if let uL = roles.upperArmL, let uR = roles.upperArmR {
                     evalLocalRots[uL] = simd_slerp(evalLocalRots[uL], quatRotZ(-0.22) * quatRotX(-0.18), sb)
                     evalLocalRots[uR] = simd_slerp(evalLocalRots[uR], quatRotZ( 0.22) * quatRotX(-0.18), sb)
@@ -1544,14 +1687,19 @@ final class CharacterStage {
         }
 
         // 头部注视与自然小巧思微歪头（2.5D 剪纸模式严格限制在 XY 平面内歪头与微点头，杜绝离面穿插）
-        if let hdi = roles.head, !privacyMode {
-            if isPlanarCutout {
-                let tilt = clampf(-sHeadYaw.value * 0.24, -0.11, 0.11) + ambientHeadTiltZ + (oneShotIsPauseGlance ? 0.14 : 0)
-                evalLocalRots[hdi] = quatRotZ(tilt) * evalLocalRots[hdi]
-                evalLocalTrans[hdi].y -= clampf(sHeadPitch.value * 0.032, -0.012, 0.012)
-            } else {
-                let qTrack = quatRotY(sHeadYaw.value) * quatRotX(sHeadPitch.value) * quatRotZ(ambientHeadTiltZ + (oneShotIsPauseGlance ? 0.14 : 0))
-                evalLocalRots[hdi] = qTrack * evalLocalRots[hdi]
+        if let hdi = roles.head {
+            if !privacyMode {
+                if isPlanarCutout {
+                    let tilt = clampf(-sHeadYaw.value * 0.24, -0.11, 0.11) + ambientHeadTiltZ + (oneShotIsPauseGlance ? 0.14 : 0)
+                    evalLocalRots[hdi] = quatRotZ(tilt) * evalLocalRots[hdi]
+                    evalLocalTrans[hdi].y -= clampf(sHeadPitch.value * 0.032, -0.012, 0.012)
+                } else {
+                    let qTrack = quatRotY(sHeadYaw.value) * quatRotX(sHeadPitch.value) * quatRotZ(ambientHeadTiltZ + (oneShotIsPauseGlance ? 0.14 : 0))
+                    evalLocalRots[hdi] = qTrack * evalLocalRots[hdi]
+                }
+            } else if usesHandCoverPrivacy && privacyCoverBlend > 0.005 {
+                let cbHead = smoothstepf(0, 1, privacyCoverBlend)
+                evalLocalRots[hdi] = quatRotZ(0.032 * cbHead) * evalLocalRots[hdi]
             }
         }
 
@@ -1571,38 +1719,130 @@ final class CharacterStage {
             }
         }
 
-        // 双骨弯肘 IK 敲键/握鼠（仅 DeskTyper 且 armIKWeight > 0）
-        if hasArmIK && armIKWeight > 0.005,
+        // 通用 2.5D VTuber 演艺动作库叠加（纯 XY 平面躯干/头/耳，杜绝纸片离面穿模）
+        let actFrame: VTuberPoseFrame? = (!privacyMode && usesHandCoverPrivacy)
+            ? activeActingRoutine.map { VTuberActingLibrary.evaluate(routine: $0, time: actingRoutineTime) }
+            : nil
+        if let af = actFrame, af.weight > 0.005 {
+            let aw = af.weight
+            if let hi = roles.hips  { evalLocalTrans[hi].y += af.hipsOffsetY * aw }
+            if let si = roles.spine { evalLocalRots[si] = quatRotZ(af.spineRotZ * aw) * evalLocalRots[si] }
+            if let ci = roles.chest { evalLocalRots[ci] = quatRotZ(af.chestRotZ * aw) * evalLocalRots[ci] }
+            if let hdi = roles.head { evalLocalRots[hdi] = quatRotZ(af.headRotZ * aw) * evalLocalRots[hdi] }
+            if let eL = roles.earL  { evalLocalRots[eL] = quatRotZ(af.earLRotZ * aw) * evalLocalRots[eL] }
+            if let eR = roles.earR  { evalLocalRots[eR] = quatRotZ(af.earRRotZ * aw) * evalLocalRots[eR] }
+        }
+
+        // 双骨弯肘 IK 敲键/握鼠、2.5D 隐私双手遮眼 与 通用 VTuber 演艺动作
+        let coverW: Float = usesHandCoverPrivacy ? smoothstepf(0, 1, privacyCoverBlend) : 0.0
+        let actW: Float = (coverW <= 0.005) ? (actFrame?.weight ?? 0.0) : 0.0
+        let effIK: Float = max(armIKWeight, max(coverW, actW))
+        if hasArmIK && effIK > 0.005,
            let uL = roles.upperArmL, let lL = roles.lowerArmL, let hL = roles.handL,
            let uR = roles.upperArmR, let lR = roles.lowerArmR, let hR = roles.handR {
-            let rootInv = characterModelMatrix().inverse
-            let lv3BeatL: Float = (combo.tier >= 3 && leftAssignedKeyId == nil) ? (max(0, sin(shaderTime * 22.0)) * 0.045) : 0.0
-            let lv3BeatR: Float = (combo.tier >= 3 && rightAssignedKeyId == nil && !isMousingActive) ? (max(0, -sin(shaderTime * 22.0)) * 0.045) : 0.0
+            let charModelM = characterModelMatrix()
+            let rootInv = charModelM.inverse
+            let lv3BeatL: Float = (combo.tier >= 3 && leftAssignedKeyId == nil && !privacyMode && actW <= 0.005) ? (max(0, sin(shaderTime * 22.0)) * 0.045) : 0.0
+            let lv3BeatR: Float = (combo.tier >= 3 && rightAssignedKeyId == nil && !isMousingActive && !privacyMode && actW <= 0.005) ? (max(0, -sin(shaderTime * 22.0)) * 0.045) : 0.0
             let lLift = SIMD3<Float>(0, sin(clampf(leftStrikeTimer / 0.11, 0, 1) * .pi) * 0.046 + lv3BeatL, 0)
             let rLift = SIMD3<Float>(0, sin(clampf(rightStrikeTimer / 0.11, 0, 1) * .pi) * 0.046 + lv3BeatR, 0)
-            solveTwoBoneArmIK(upperIdx: uL, lowerIdx: lL, handIdx: hL, l1: armL1, l2: armL2, targetWorld: leftHandSpring.pos + lLift, sideSign: +1, weight: armIKWeight, rootModelInv: rootInv)
-            solveTwoBoneArmIK(upperIdx: uR, lowerIdx: lR, handIdx: hR, l1: armR1, l2: armR2, targetWorld: rightHandSpring.pos + rLift, sideSign: -1, weight: armIKWeight, rootModelInv: rootInv)
+            var tgtL = leftHandSpring.pos + lLift
+            var tgtR = rightHandSpring.pos + rLift
+            var poleL: SIMD3<Float>? = nil
+            var poleR: SIMD3<Float>? = nil
+            let coverMix: Float = coverW > 0.005 ? clampf(coverW / max(effIK, 1e-4), 0, 1) : 0.0
+            let actMix: Float = (coverMix <= 0.005 && actW > 0.005) ? clampf(actW / max(effIK, 1e-4), 0, 1) : 0.0
+            let baseOutX = max(manifest.posture.elbowPoleOutX, 0.55)
+            let baseY = manifest.posture.elbowPoleY ?? -0.65
+            let baseZ = manifest.posture.elbowPoleBackZ
+            if coverMix > 0.005 {
+                let eyesW = eyeCoverWristGoalsWorld(charModelM: charModelM)
+                let arcZ = SIMD3<Float>(0, 0, 0.045 * sin(coverMix * .pi))
+                tgtL = simd_mix(tgtL, eyesW.left, SIMD3<Float>(repeating: coverMix)) + arcZ
+                tgtR = simd_mix(tgtR, eyesW.right, SIMD3<Float>(repeating: coverMix)) + arcZ
+                poleL = simd_mix(SIMD3<Float>(+baseOutX, baseY, baseZ), SIMD3<Float>(+0.82, -0.84, 0.34), SIMD3<Float>(repeating: coverMix))
+                poleR = simd_mix(SIMD3<Float>(-baseOutX, baseY, baseZ), SIMD3<Float>(-0.82, -0.84, 0.34), SIMD3<Float>(repeating: coverMix))
+            } else if actMix > 0.005, let af = actFrame {
+                recomputeWorldJoints()
+                let resolveArm: (VTuberArmPose, SIMD3<Float>, Float) -> (SIMD3<Float>, SIMD3<Float>?) = { arm, home, sgn in
+                    let dest: SIMD3<Float>
+                    let arc: SIMD3<Float>
+                    switch arm.target {
+                    case .desk(let off):
+                        dest = home + off
+                        arc = .zero
+                    case .face(let off):
+                        dest = self.faceOffsetToWorld(off, charModelM: charModelM)
+                        arc = SIMD3<Float>(0, 0, 0.040 * sin(actMix * .pi))
+                    }
+                    let blended = simd_mix(home, dest, SIMD3<Float>(repeating: actMix)) + arc
+                    let pHint: SIMD3<Float>? = arm.poleHint.map {
+                        simd_mix(SIMD3<Float>(sgn * baseOutX, baseY, baseZ), $0, SIMD3<Float>(repeating: actMix))
+                    }
+                    return (blended, pHint)
+                }
+                let rL = resolveArm(af.leftArm, leftHomePos, +1)
+                let rR = resolveArm(af.rightArm, rightHomePos, -1)
+                tgtL = rL.0; poleL = rL.1
+                tgtR = rR.0; poleR = rR.1
+            }
+            solveTwoBoneArmIK(upperIdx: uL, lowerIdx: lL, handIdx: hL, l1: armL1, l2: armL2, targetWorld: tgtL, sideSign: +1, weight: effIK, rootModelInv: rootInv, poleOverride: poleL)
+            solveTwoBoneArmIK(upperIdx: uR, lowerIdx: lR, handIdx: hR, l1: armR1, l2: armR2, targetWorld: tgtR, sideSign: -1, weight: effIK, rootModelInv: rootInv, poleOverride: poleR)
             if manifest.posture.alignHandToDesk == true {
                 recomputeWorldJoints()
-                let mousingR = isMousingActive && rightAssignedKeyId == nil
-                // 静息态左右手顺键列微摆正；握鼠态沿外伸前臂保留约 10° 自然偏角并限制最大扭角（<=44°），避免腕口反拧脱节
-                alignHandWristToDesk(lowerIdx: lL, handIdx: hL, targetYawRad: 0.06, targetPitchRad: leftWristPitch, weight: armIKWeight * 0.58)
-                alignHandWristToDesk(
-                    lowerIdx: lR,
-                    handIdx: hR,
-                    targetYawRad: mousingR ? -0.18 : -0.06,
-                    targetPitchRad: rightWristPitch,
-                    weight: armIKWeight * (mousingR ? 0.72 : 0.58),
-                    maxAngleDeg: mousingR ? 44.0 : 62.0
-                )
+                let mousingR = isMousingActive && rightAssignedKeyId == nil && !privacyMode && actMix <= 0.005
+                let qDeskL = quatRotY(0.06) * quatRotX(leftWristPitch)
+                let qDeskR = quatRotY(mousingR ? -0.18 : -0.06) * quatRotX(rightWristPitch)
+                if coverMix > 0.005 {
+                    // 2.5D 双手遮眼：零轴向翻转直接上抬（Rx -106°），把腕部相对扭角控制在 <45° 以彻底杜绝袖口糖果纸塌缩与穿入掌底；
+                    // 指尖微向内倾并略朝 +Z 前倾，避免指尖倒插脸板/刘海
+                    let eyeRotZ = deg2rad(manifest.sockets?["face_eyes"]?.rotVecDeg.z ?? 0)
+                    var qCovL = quatRotZ( 0.16 + eyeRotZ) * quatRotX(deg2rad(-106))
+                    var qCovR = quatRotZ(-0.16 + eyeRotZ) * quatRotX(deg2rad(-106))
+                    if simd_dot(qDeskL.vector, qCovL.vector) < 0 { qCovL = -qCovL }
+                    if simd_dot(qDeskR.vector, qCovR.vector) < 0 { qCovR = -qCovR }
+                    let qL = simd_slerp(qDeskL, qCovL, coverMix)
+                    let qR = simd_slerp(qDeskR, qCovR, coverMix)
+                    alignHandWristToQuaternion(lowerIdx: lL, handIdx: hL, targetModelQ: qL, weight: effIK * mixf(0.58, 0.92, coverMix), maxAngleDeg: mixf(62.0, 72.0, coverMix))
+                    alignHandWristToQuaternion(lowerIdx: lR, handIdx: hR, targetModelQ: qR, weight: effIK * mixf(mousingR ? 0.72 : 0.58, 0.92, coverMix), maxAngleDeg: mixf(mousingR ? 44.0 : 62.0, 72.0, coverMix))
+                } else if actMix > 0.005, let af = actFrame {
+                    let eyeRotZ = deg2rad(manifest.sockets?["face_eyes"]?.rotVecDeg.z ?? 0)
+                    let applyActWrist: (Int, Int, VTuberArmPose, simd_quatf) -> Void = { lIdx, hIdx, arm, qDesk in
+                        var qGoal = arm.raisedWrist
+                            ? (quatRotZ(arm.wristCantRad + eyeRotZ) * quatRotX(deg2rad(arm.wristPitchDeg)))
+                            : (quatRotY(arm.wristCantRad) * quatRotX(deg2rad(arm.wristPitchDeg)))
+                        if simd_dot(qDesk.vector, qGoal.vector) < 0 { qGoal = -qGoal }
+                        let qBlend = simd_slerp(qDesk, qGoal, actMix)
+                        let wMax: Float = arm.raisedWrist ? mixf(62.0, 72.0, actMix) : 62.0
+                        let wAmt: Float = arm.raisedWrist ? effIK * mixf(0.58, 0.92, actMix) : effIK * 0.64
+                        self.alignHandWristToQuaternion(lowerIdx: lIdx, handIdx: hIdx, targetModelQ: qBlend, weight: wAmt, maxAngleDeg: wMax)
+                    }
+                    applyActWrist(lL, hL, af.leftArm, qDeskL)
+                    applyActWrist(lR, hR, af.rightArm, qDeskR)
+                } else {
+                    // 静息态左右手顺键列微摆正；握鼠态沿外伸前臂保留约 10° 自然偏角并限制最大扭角（<=44°），避免腕口反拧脱节
+                    alignHandWristToDesk(lowerIdx: lL, handIdx: hL, targetYawRad: 0.06, targetPitchRad: leftWristPitch, weight: armIKWeight * 0.58)
+                    alignHandWristToDesk(
+                        lowerIdx: lR,
+                        handIdx: hR,
+                        targetYawRad: mousingR ? -0.18 : -0.06,
+                        targetPitchRad: rightWristPitch,
+                        weight: armIKWeight * (mousingR ? 0.72 : 0.58),
+                        maxAngleDeg: mousingR ? 44.0 : 62.0
+                    )
+                }
                 recomputeWorldJoints()
             }
         }
 
-        // 2.5D 多姿态原画手型互斥切换（静息 / 敲键下按 / 握鼠 / 站姿欢呼）
+        // 2.5D 多姿态原画手型互斥切换（静息 / 敲键下按 / 握鼠 / 站姿欢呼；隐私遮眼选 Rest；演艺剧目按剧本切换）
         if handPosesL.hasAny {
             let activeL: Int?
-            if armIKWeight < 0.35 || privacyMode {
+            if usesHandCoverPrivacy && privacyCoverBlend > 0.35 {
+                activeL = handPosesL.rest ?? handPosesL.open
+            } else if let af = actFrame, af.weight > 0.25 {
+                activeL = mapHandPoseBone(handPosesL, pose: af.leftArm.handPose)
+            } else if armIKWeight < 0.35 || privacyMode {
                 activeL = handPosesL.open ?? handPosesL.rest
             } else if leftAssignedKeyId != nil || leftStrikeTimer > 0.015 {
                 activeL = handPosesL.press ?? handPosesL.rest
@@ -1613,7 +1853,11 @@ final class CharacterStage {
         }
         if handPosesR.hasAny {
             let activeR: Int?
-            if armIKWeight < 0.35 || privacyMode {
+            if usesHandCoverPrivacy && privacyCoverBlend > 0.35 {
+                activeR = handPosesR.rest ?? handPosesR.open
+            } else if let af = actFrame, af.weight > 0.25 {
+                activeR = mapHandPoseBone(handPosesR, pose: af.rightArm.handPose)
+            } else if armIKWeight < 0.35 || privacyMode {
                 activeR = handPosesR.open ?? handPosesR.rest
             } else if isMousingActive && rightAssignedKeyId == nil {
                 activeR = handPosesR.mouse ?? handPosesR.press ?? handPosesR.rest
@@ -1625,11 +1869,17 @@ final class CharacterStage {
             activeHandPoseJointR = applyHandPoseSelection(handPosesR, activeIdx: activeR)
         }
 
-        // 表情 Morph 叠算（严格隐私闭眼静默）
+        // 表情 Morph 叠算（严格隐私闭眼静默；通用演艺剧目独占单表情避免多表情叠影）
         if privacyMode {
             for i in 0..<morphs.count { morphs[i] = 0 }
             if let bn = manifest.eyeConfig.blinkMorph, let bi = asset.morphIndexByName[bn] {
                 morphs[bi] = 1.0
+            }
+        } else if let af = actFrame, af.weight > 0.20, !af.expressions.isEmpty {
+            for i in 0..<morphs.count { morphs[i] = 0 }
+            if let top = af.expressions.max(by: { $0.value < $1.value }), top.value >= 0.35,
+               let mi = resolveExpressionMorphIndex(top.key) {
+                morphs[mi] = 1.0
             }
         } else {
             if peekSlideBlend > 0.5, let sn = manifest.eyeConfig.sideGlanceMorph, let si = asset.morphIndexByName[sn] {

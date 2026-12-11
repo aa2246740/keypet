@@ -672,7 +672,7 @@ final class MetalRenderer: NSObject {
                 self.stage.applyPoseSnapshot(seated: true, keys: ["ESC"], mouseNorm: SIMD2<Float>(0.20, 0.35))
                 return nil
             }),
-            ("5. Privacy 180°", {
+            (self.stage.usesHandCoverPrivacy ? "5. Privacy Cover" : "5. Privacy 180°", {
                 self.stage.applyPoseSnapshot(seated: true, privacy: true)
                 return nil
             }),

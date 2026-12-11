@@ -1,0 +1,211 @@
+{
+  "id": "gemini-starcat",
+  "displayName": "Gemini 娘（四角星猫耳）",
+  "version": "1.0.0",
+  "author": "lmy414 (ai-chan-sheets 10_Gemini娘 设定板) / AI 2.5D 衍生图包",
+  "license": "CC-BY-NC-SA-4.0",
+  "driver": "desk_typer",
+  "modelFile": "model.nwskel",
+  "modelSha256": "171c786e054da0b04df934095540a0f30f479475c665df1bc625e737e2bfd909",
+  "skeletonHash": "0xb81e397a94e83307",
+  "roleBones": {
+    "hips": "Hips",
+    "spine": "Spine",
+    "chest": "Chest",
+    "head": "Head",
+    "earL": "HairWing_L",
+    "earR": "HairWing_R",
+    "upperArmL": "UpperArm_L",
+    "lowerArmL": "LowerArm_L",
+    "handL": "Hand_L",
+    "upperArmR": "UpperArm_R",
+    "lowerArmR": "LowerArm_R",
+    "handR": "Hand_R"
+  },
+  "eyeConfig": {
+    "mode": "none",
+    "maxYawDeg": 14,
+    "maxPitchDeg": 10,
+    "blinkMorph": "EyeBlink",
+    "laughEyeMorph": "EyeCrescentLaugh",
+    "sideGlanceMorph": "EyeSideGlance",
+    "fierceEyeMorph": "EyeFierce",
+    "mouthLaughMorph": "MouthLaughWide",
+    "mouthShockMorph": "MouthShockO"
+  },
+  "actionSlots": {
+    "idle": "Idle",
+    "walk": "Walk",
+    "run": "Run",
+    "jump": "Jump",
+    "hit": "Hit",
+    "celebrate": "ACT_Cheer",
+    "typing_pause": "ACT_Pout",
+    "poke": [
+      "ACT_StarLaugh",
+      "ACT_BlushSmile"
+    ],
+    "idle_egg": [
+      "ACT_Pout",
+      "ACT_BlushSmile",
+      "ACT_StarLaugh",
+      "ACT_Cheer",
+      "Jump"
+    ],
+    "signature": [
+      "ACT_StarLaugh",
+      "ACT_BlushSmile",
+      "ACT_Pout",
+      "ACT_Cheer"
+    ]
+  },
+  "posture": {
+    "scale": 1,
+    "standHipY": 0.28,
+    "sitHipY": 0.275,
+    "sitThighFlexDeg": 0,
+    "sitThighSpreadDeg": 0,
+    "sitKneeFlexDeg": 0,
+    "sitAnkleDeg": 0,
+    "privacyThighSpreadDeg": 0,
+    "privacyKneeFlexDeg": 0,
+    "privacyAnkleDeg": 0,
+    "neutralLeanDeg": 0,
+    "minLeanDeg": 0,
+    "maxLeanDeg": 0,
+    "hipLeanShare": 0,
+    "headLeanComp": 0,
+    "elbowPoleOutX": 0.92,
+    "elbowPoleBackZ": 0.05,
+    "elbowPoleY": -0.72,
+    "elbowPoleNearLiftY": 0.16,
+    "alignHandToDesk": true,
+    "handTipOffsetY": 0.048,
+    "handTipOffsetZ": -0.036,
+    "cameraFovDeg": 18,
+    "cameraSeatedPos": [
+      -0.07,
+      1.23,
+      4.3
+    ],
+    "cameraSeatedTarget": [
+      -0.07,
+      0.57,
+      0.14
+    ],
+    "cameraFreePos": [
+      0,
+      0.58,
+      4.55
+    ],
+    "cameraFreeTarget": [
+      0,
+      0.52,
+      0
+    ],
+    "b1JumpYScale": 0.35,
+    "foldCheerArms": false,
+    "flatPaperShading": true
+  },
+  "desk": {
+    "enabled": true,
+    "unit": 0.043,
+    "nearZ": 0.188,
+    "topNearY": 0.328,
+    "tiltDeg": 15,
+    "mouseHomeX": -0.469,
+    "mouseHomeDz": 0.068,
+    "mouseScale": 0.42,
+    "padMarginX": 0.029,
+    "padMarginNear": 0.013,
+    "padMarginFar": 0.058
+  },
+  "springs": {
+    "earStiffness": 92,
+    "earDamping": 7.2,
+    "tailStiffness": 85,
+    "tailDamping": 7.5,
+    "bellyStiffness": 185,
+    "bellyDamping": 11
+  },
+  "palettes": [
+    {
+      "id": "default",
+      "label": "星幻蓝紫",
+      "tintMode": 0,
+      "shadowTint": [
+        0.855,
+        0.784,
+        0.925
+      ],
+      "outlineColor": [
+        0.227,
+        0.192,
+        0.353
+      ],
+      "skinLidColor": [
+        0.996,
+        0.925,
+        0.894
+      ]
+    }
+  ],
+  "sockets": {
+    "head_top": {
+      "bone": "Head",
+      "pos": [
+        -0.0047,
+        0.3252,
+        0.008
+      ],
+      "rotDeg": [
+        0,
+        0,
+        -1.95
+      ],
+      "scale": 1.212
+    },
+    "face_eyes": {
+      "bone": "Head",
+      "pos": [
+        0.0033,
+        0.1411,
+        0.088
+      ],
+      "rotDeg": [
+        0,
+        0,
+        -2.12
+      ],
+      "scale": 0.96
+    },
+    "neck": {
+      "bone": "Spine",
+      "pos": [
+        0.0011,
+        0.0994,
+        0.068
+      ],
+      "rotDeg": [
+        0,
+        0,
+        -0.53
+      ],
+      "scale": 0.72
+    },
+    "desk_left": {
+      "bone": "$desk",
+      "pos": [
+        -0.487,
+        0,
+        0.233
+      ],
+      "rotDeg": [
+        0,
+        -25,
+        0
+      ],
+      "scale": 0.64
+    }
+  }
+}

@@ -31,7 +31,7 @@ jobs:
       - name: Build KeyPet.app
         run: bash build.sh
 
-      - name: Run full 15 offline judges (when Metal GPU is present)
+      - name: Run full 16 offline judges (when Metal GPU is present)
         if: steps.envcheck.outputs.has_metal == 'true'
         run: python3 tests/run_judge.py
 
