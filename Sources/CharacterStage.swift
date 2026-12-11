@@ -1478,7 +1478,8 @@ final class CharacterStage {
         let ox = offset.x * eyeScale
         let oy = offset.y * eyeScale
         let rotOff = SIMD3<Float>(ox * c - oy * s, ox * s + oy * c, offset.z)
-        let p4 = charModelM * headW * SIMD4<Float>(eyeLocal.x + rotOff.x, eyeLocal.y + rotOff.y, eyeLocal.z + rotOff.z, 1)
+        let headWorldM = charModelM * headW
+        let p4 = headWorldM * SIMD4<Float>(eyeLocal.x + rotOff.x, eyeLocal.y + rotOff.y, eyeLocal.z + rotOff.z, 1)
         return SIMD3<Float>(p4.x, p4.y, p4.z)
     }
 
