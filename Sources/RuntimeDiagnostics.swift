@@ -323,6 +323,25 @@ enum DemoRecorder {
         return current.standardizedFileURL.path
     }
 
+    private static func createDirectoryRollingBackOnError(_ dir: URL) throws {
+        var toCreate: [URL] = []
+        var walk = dir.standardizedFileURL
+        while walk.path != "/" && !FileManager.default.fileExists(atPath: walk.path) {
+            toCreate.append(walk)
+            walk.deleteLastPathComponent()
+        }
+        var created: [URL] = []
+        do {
+            for d in toCreate.reversed() {
+                try FileManager.default.createDirectory(at: d, withIntermediateDirectories: false)
+                created.append(d)
+            }
+        } catch {
+            for d in created.reversed() { _ = rmdir(d.path) }
+            throw error
+        }
+    }
+
     private static func sameExistingInode(_ pathA: String, _ pathB: String) -> Bool {
         var stA = stat()
         var stB = stat()
@@ -330,50 +349,58 @@ enum DemoRecorder {
         return stA.st_dev == stB.st_dev && stA.st_ino == stB.st_ino
     }
 
-    /// 让目标文件系统内核直接裁决两个输出路径是否指向同一文件：
-    /// 覆盖已有文件、硬链接、悬空/链式符号链接及 APFS/HFS+ 的全部 Unicode 大小写折叠与规范化（如 σ/ς、NFC/NFD）。
+    /// 在已有目录内建立 0700 私有临时目录探测挂载卷的内核文件名等价规则（如 APFS σ/ς、NFC/NFD），
+    /// 全程不触碰最终用户输出路径、不预建用户目录，杜绝跨进程重命名竞态与目录残留。
+    private static func filenamesCollideOnMount(nameA: String, nameB: String, existingDir: String) -> Bool {
+        if nameA == nameB { return true }
+        let tmplPath = URL(fileURLWithPath: existingDir).appendingPathComponent(".kp-probe-XXXXXX").path
+        var tmpl = Array(tmplPath.utf8CString)
+        let created: String? = tmpl.withUnsafeMutableBufferPointer { buf in
+            guard let base = buf.baseAddress, mkdtemp(base) != nil else { return nil }
+            return String(cString: base)
+        }
+        guard let probeDir = created else { return false }
+        defer { _ = rmdir(probeDir) }
+
+        let pA = URL(fileURLWithPath: probeDir).appendingPathComponent(nameA).path
+        let pB = URL(fileURLWithPath: probeDir).appendingPathComponent(nameB).path
+        let fd = open(pA, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+        guard fd >= 0 else { return false }
+        close(fd)
+        defer { _ = unlink(pA) }
+        return sameExistingInode(pA, pB)
+    }
+
+    /// 结合内核 inode 比对、完整符号链接展开与私有临时目录卷内探测，判断两输出路径是否指向同一文件。
     private static func pathsCollideOnFilesystem(_ a: URL, _ b: URL) throws -> Bool {
         if sameExistingInode(a.path, b.path) { return true }
         let ca = try canonicalOutputPath(a)
         let cb = try canonicalOutputPath(b)
         if ca == cb { return true }
 
-        var stProbe = stat()
-        if stat(ca, &stProbe) != 0 {
-            let parentURL = URL(fileURLWithPath: ca).deletingLastPathComponent()
-            var createdDirs: [URL] = []
-            var walk = parentURL
-            var toCreate: [URL] = []
-            while walk.path != "/" && !FileManager.default.fileExists(atPath: walk.path) {
-                toCreate.append(walk)
-                walk.deleteLastPathComponent()
+        let compsA = ca.split(separator: "/").map(String.init)
+        let compsB = cb.split(separator: "/").map(String.init)
+        guard compsA.count == compsB.count, !compsA.isEmpty else { return false }
+
+        var prefixPath = "/"
+        var firstDiffIdx = compsA.count
+        for i in 0..<compsA.count {
+            let nextA = (prefixPath == "/") ? ("/" + compsA[i]) : (prefixPath + "/" + compsA[i])
+            let nextB = (prefixPath == "/") ? ("/" + compsB[i]) : (prefixPath + "/" + compsB[i])
+            if i < compsA.count - 1 && sameExistingInode(nextA, nextB) {
+                prefixPath = nextA
+                continue
             }
-            for d in toCreate.reversed() {
-                try FileManager.default.createDirectory(at: d, withIntermediateDirectories: false)
-                createdDirs.append(d)
-            }
-            defer {
-                for d in createdDirs.reversed() {
-                    _ = rmdir(d.path)
-                }
-            }
-            let fd = open(ca, O_CREAT | O_EXCL | O_WRONLY, 0o600)
-            if fd >= 0 {
-                close(fd)
-                defer { _ = unlink(ca) }
-                if sameExistingInode(a.path, b.path) || sameExistingInode(ca, cb) { return true }
-            } else if errno == EEXIST {
-                if sameExistingInode(a.path, b.path) || sameExistingInode(ca, cb) { return true }
-            } else {
-                let msg = String(cString: strerror(errno))
-                throw NSError(
-                    domain: "KeyPetActing",
-                    code: 8,
-                    userInfo: [NSLocalizedDescriptionKey: "Cannot write output path '\(a.path)': \(msg)."]
-                )
+            firstDiffIdx = i
+            break
+        }
+        guard firstDiffIdx < compsA.count else { return true }
+        for i in firstDiffIdx..<compsA.count {
+            if !filenamesCollideOnMount(nameA: compsA[i], nameB: compsB[i], existingDir: prefixPath) {
+                return false
             }
         }
-        return false
+        return true
     }
 
     static func record(
@@ -679,7 +706,7 @@ enum DemoRecorder {
         var stdinPipe: Pipe? = nil
 
         if let ff = ffmpegPath {
-            try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try createDirectoryRollingBackOnError(outURL.deletingLastPathComponent())
             let p = Process()
             p.executableURL = URL(fileURLWithPath: ff)
             p.arguments = [
@@ -817,7 +844,7 @@ enum DemoRecorder {
             var writtenPaths: [String] = []
             for target in gridTargets {
                 if writtenPaths.contains(where: { sameExistingInode($0, target.path) }) { continue }
-                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try createDirectoryRollingBackOnError(target.deletingLastPathComponent())
                 try writeBGRAPng(grid, width: gw, height: gh, to: target)
                 writtenPaths.append(target.path)
             }
